@@ -8,7 +8,7 @@ The guard is safety-critical and had zero coverage. The property under test:
 a write to a LIVE enrolled course hard-stops (exit 2) unless overridden, but an
 enrolled course that is still UNPUBLISHED — students can't see it, e.g. a section
 built before term start — proceeds with an advisory and no override needed.
-A Blueprint child still hard-stops regardless of publish state.
+The fork refuses course-content writes to Blueprint children, regardless of publish state.
 
 No network. requests.get is monkeypatched.
 """
@@ -43,6 +43,7 @@ class _Resp:
         self._payload = payload
         self.status_code = status
         self.text = str(payload)
+        self.headers = {}
 
     @property
     def content(self):
@@ -64,6 +65,7 @@ def _mock(monkeypatch, *, total_students=0, workflow_state="available",
             status=course_status,
         )
     monkeypatch.setattr(guard.requests, "get", fake_get)
+    monkeypatch.setattr(guard._cr.time, "sleep", lambda seconds: None)
 
 
 # ---------------------------------------------------------------------------
@@ -113,11 +115,16 @@ def test_course_fetch_4xx_is_error(monkeypatch):
     assert verdict == ERROR
 
 
-def test_subs_endpoint_403_leaves_blueprint_status_unconfirmed(monkeypatch):
-    _mock(monkeypatch, total_students=25, workflow_state="available",
-          subs_status=403)
-    verdict, _reasons, _ = check_course_safety(_BASE, _HEADERS, _CID)
-    assert verdict == ERROR
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_subs_endpoint_refusal_does_not_block_an_otherwise_safe_write(monkeypatch, capsys, status):
+    _mock(monkeypatch, subs_status=status)
+    enforce(_BASE, _HEADERS, _CID, mode="write")
+    assert capsys.readouterr().err == ""
+
+
+def test_subs_endpoint_refusal_preserves_the_enrollment_verdict(monkeypatch):
+    _mock(monkeypatch, total_students=25, subs_status=403)
+    assert check_course_safety(_BASE, _HEADERS, _CID)[0] == ENROLLED
 
 
 # ---------------------------------------------------------------------------
@@ -159,13 +166,17 @@ def test_enforce_unpublished_but_blueprint_child_still_exits_2(monkeypatch):
     assert exc.value.code == 2
 
 
-@pytest.mark.parametrize("options", [{"allow_override": True}, {"per_student": True}])
-def test_blueprint_child_write_has_no_exception(monkeypatch, capsys, options):
-    _mock(monkeypatch, total_students=25, subs=[{"id": 1}])
+@pytest.mark.parametrize("total_students", [0, 25])
+def test_blueprint_child_refuses_content_writes_even_with_allow_enrolled(
+    monkeypatch, capsys, total_students,
+):
+    _mock(monkeypatch, total_students=total_students, subs=[{"id": 1}])
     with pytest.raises(SystemExit) as exc:
-        enforce(_BASE, _HEADERS, _CID, mode="write", **options)
+        enforce(_BASE, _HEADERS, _CID, mode="write", allow_override=True)
     assert exc.value.code == 2
-    assert "Blueprint child" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "Blueprint child" in err and "Blueprint or Master" in err
+    assert "re-run with --allow-enrolled" not in err
 
 
 def test_enforce_read_mode_is_advisory_never_blocks(monkeypatch, capsys):
@@ -210,12 +221,12 @@ def test_enforce_guard_error_on_a_read_warns_and_continues(monkeypatch, capsys):
     assert "couldn't check" in capsys.readouterr().err
 
 
-def test_enforce_guard_error_refuses_a_write_even_with_allow_enrolled(monkeypatch, capsys):
-    _mock(monkeypatch, course_status=500)
-    with pytest.raises(SystemExit) as exc:
-        enforce(_BASE, _HEADERS, _CID, mode="write", allow_override=True)
-    assert exc.value.code == 2
-    assert "nothing was changed" in capsys.readouterr().err
+@pytest.mark.parametrize("failed_check", [{"course_status": 500}, {"subs_status": 503}])
+def test_enforce_guard_error_write_goes_ahead_with_allow_enrolled(monkeypatch, capsys, failed_check):
+    _mock(monkeypatch, **failed_check)
+    enforce(_BASE, _HEADERS, _CID, mode="write", allow_override=True)
+    err = capsys.readouterr().err
+    assert "couldn't check" in err and "--allow-enrolled passed" in err
 
 
 def test_enforce_guard_error_refuses_a_one_student_write_too(monkeypatch):
@@ -225,11 +236,15 @@ def test_enforce_guard_error_refuses_a_one_student_write_too(monkeypatch):
     assert exc.value.code == 2
 
 
-def test_a_failed_blueprint_call_is_an_error(monkeypatch):
+def test_a_failed_blueprint_call_blocks_a_write_without_override(monkeypatch, capsys):
     # #535: whether the course is a Blueprint child is unknown, so a write must not
     # go ahead (it used to read as "not a child").
     _mock(monkeypatch, total_students=0, subs_status=503)
-    assert check_course_safety(_BASE, _HEADERS, _CID)[0] == ERROR
+    with pytest.raises(SystemExit) as exc:
+        enforce(_BASE, _HEADERS, _CID, mode="write")
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "blueprint_subscriptions" in err and "503" in err
 
 
 def test_a_dropped_blueprint_call_is_an_error(monkeypatch):
@@ -239,6 +254,20 @@ def test_a_dropped_blueprint_call_is_an_error(monkeypatch):
         return _Resp({"name": "Fake", "total_students": 0, "workflow_state": "available"})
     monkeypatch.setattr(guard.requests, "get", fake_get)
     assert check_course_safety(_BASE, _HEADERS, _CID)[0] == ERROR
+
+
+def test_unreadable_blueprint_json_is_an_error(monkeypatch):
+    _mock(monkeypatch)
+    parse_json = _Resp.json
+
+    def invalid_blueprint_json(response):
+        if isinstance(response._payload, list):
+            raise ValueError("Invalid JSON")
+        return parse_json(response)
+
+    monkeypatch.setattr(_Resp, "json", invalid_blueprint_json)
+    verdict, reasons, _ = check_course_safety(_BASE, _HEADERS, _CID)
+    assert verdict == ERROR and "Invalid JSON" in reasons[0]
 
 
 def test_enforce_rejects_bad_mode(monkeypatch):

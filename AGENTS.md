@@ -231,9 +231,10 @@ ID and follow the existing course check.
   API through the toolbox and leave the signed-in browser to the user.
 - Keep student names out of agent context, notes, logs, `IMPROVEMENTS.md` and commit
   messages. Follow the existing local-only and de-identification rules.
-- Preview every Canvas write and wait for the user to confirm it. Refuse writes to
-  a Course Section associated with a Blueprint, including one-student changes.
-  The user runs Blueprint syncs manually in Canvas.
+- Preview every Canvas write and wait for the user to confirm it. Refuse
+  course-content writes to Blueprint child courses. Allow one-student
+  interventions there after the advisory names the course. The user runs
+  Blueprint syncs manually in Canvas.
 - Compare Canvas with the local copy before working and again before every Canvas
   update. Compare again before local work whenever the ChatGPT Canvas plugin was
   used on the course. Commit after each refresh from Canvas and before each Canvas
