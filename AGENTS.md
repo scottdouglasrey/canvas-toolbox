@@ -227,8 +227,9 @@ ID and follow the existing course check.
 - Keep the Canvas token only in `~/.canvas/config` and course settings in `.env`.
   Never read or display the token file, put a token in chat or logs, or open the token
   file in an editor with AI access. A toolkit tool may use the token in-process.
-- Stop and report if the Canvas API fails. Offer token renewal on a 401. Use the
-  API through the toolbox and leave the signed-in browser to the user.
+- Stop and report if the Canvas API fails. Offer token renewal on a 401 and use
+  the renewal skill if the user accepts or asks directly. Use the API through the
+  toolbox and leave the signed-in browser to the user. [Token renewal skill](skills/token-renewal/SKILL.md)
 - Keep student names out of agent context, notes, logs, `IMPROVEMENTS.md` and commit
   messages. Follow the existing local-only and de-identification rules.
 - Preview every Canvas write and wait for the user to confirm it. Refuse

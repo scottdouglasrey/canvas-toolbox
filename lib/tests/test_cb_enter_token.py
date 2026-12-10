@@ -50,6 +50,15 @@ def test_open_keeps_what_is_already_there_and_never_prints_it(home, capsys):
     assert FAKE not in capsys.readouterr().out
 
 
+def test_open_refuses_to_open_a_token_file_that_cannot_be_made_private(home, monkeypatch, capsys):
+    _, opened = home
+    monkeypatch.setattr(cet, "_tighten", lambda _path: False)
+
+    assert cet.main(["--open", "--base-url", "https://fake.instructure.com"]) == 1
+    assert not opened
+    assert "owner-only" in capsys.readouterr().out
+
+
 def test_check_says_it_works_without_the_value(home, monkeypatch, capsys):
     cfg, _ = home
     cfg.parent.mkdir(parents=True)

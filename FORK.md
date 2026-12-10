@@ -27,8 +27,9 @@ change.
 
 | File | Reason |
 | --- | --- |
-| `AGENTS.md` | Add the marked admin fork rules for toolbox and course-folder work. |
+| `AGENTS.md` | Add the marked admin fork rules for toolbox and course-folder work and route token renewal requests to the renewal skill. |
 | `knowledge/glossary.md` | Define the admin fork in the shared toolkit vocabulary. |
+| `lib/tools/cb_enter_token.py` | Require owner-only permissions before the editor fallback opens the token file and remind users to set an expiration date. |
 | `lib/tools/cb_init.py` | Add flat installation into a specified course folder using the local checkout. |
 | `lib/tools/cb_flatten.py` | Clone and update the local fork's `main`, ignore course settings and Canvas metadata, and create a course-ID-only settings stub. |
 | `lib/tools/cb_update.py` | Route flat updates through the local-source installer and honor the optional Canvas token check setting. |
@@ -36,4 +37,5 @@ change.
 | `lib/tests/test_accommodation_guard.py` | Verify that an allowed one-student intervention names the Blueprint child course in its advisory. |
 | `lib/tests/test_cb_flatten.py` | Verify local installation, local updates and refusal of network sources. |
 | `lib/tests/test_canvas_course_guard.py` | Cover the fork's refusal of course-content writes to confirmed Blueprint children and upstream's handling of incomplete Blueprint checks. |
-| `pyproject.toml`, `uv.lock`, `plugin.json` | Record the local release version for the fork's flat install and update workflow. |
+| `lib/tests/test_cb_enter_token.py` | Verify that the editor fallback stops when the token file cannot be made owner-only. |
+| `pyproject.toml`, `uv.lock`, `plugin.json` | Record the local release version. |

@@ -112,21 +112,20 @@ def prepare_token_file(path: Path, base_url: str | None) -> bool:
 
 def cmd_open(base_url: str | None) -> int:
     path = GLOBAL_CONFIG
-    private = prepare_token_file(path, base_url)
+    if not prepare_token_file(path, base_url):
+        print("The token file couldn't be made owner-only. Fix its permissions before "
+              "opening it or entering a token.")
+        return 1
     editor = open_in_plain_editor(path)
     where = f"just opened in {editor}" if editor else f"is at {path} (open it in a plain text editor)"
     print(f"The token file {where}.")
-    if not private:
-        print("⚠ Its permissions couldn't be set to owner-only. Tell the instructor, and "
-              "don't continue until that's sorted.")
     print("TELL THE INSTRUCTOR, in plain words:")
     print(f"  The token file {where}. In Canvas, go to Account → Settings → New Access")
-    print("  Token, copy the token, paste it right after CANVAS_API_TOKEN= in that file,")
+    print("  Token and set an expiration date. Copy the token, paste it after CANVAS_API_TOKEN=,")
     print('  save, close it, and tell me "done". Please paste it there, not in chat.')
-    if private:
-        print("  (It lives in your own user folder, only your account can open it, and every")
-        print("  course uses it. Each course's .env keeps just that course's settings, and")
-        print("  the AI can read a .env, so a token never goes there.)")
+    print("  (It lives in your own user folder, only your account can open it, and every")
+    print("  course uses it. Each course's .env keeps just that course's settings, and")
+    print("  the AI can read a .env, so a token never goes there.)")
     print("THEN: run cb_enter_token.py --check. Never ask for the token itself.")
     return 0
 
@@ -152,8 +151,8 @@ def cmd_check() -> int:
     return 1
 
 
-_DIALOG_TEXT = ("Paste your Canvas token (Canvas: Account > Settings > New Access Token), "
-                "then click Save.")
+_DIALOG_TEXT = ("In Canvas Account > Settings, create a token with an expiration date. "
+                "Paste it here and click Save.")
 _MAC = ('text returned of (display dialog "' + _DIALOG_TEXT + '" default answer "" '
         'with hidden answer with title "Canvas token" buttons {"Cancel", "Save"} '
         'default button "Save" cancel button "Cancel" with icon note giving up after 600)')
