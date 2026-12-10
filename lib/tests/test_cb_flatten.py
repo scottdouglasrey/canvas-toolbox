@@ -69,7 +69,7 @@ def _toolkit(tmp_path: Path, files: dict[str, str]) -> Path:
     """A tiny stand-in for the toolkit repo, as a real git clone source."""
     src = tmp_path / "upstream"
     src.mkdir()
-    _git(src, "init", "-q")
+    _git(src, "init", "-q", "-b", "main")
     for rel, body in files.items():
         p = src / rel
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -188,6 +188,48 @@ def test_ensure_clone_creates_then_reports_present(tmp_path):
     assert not (root / cf.CLONE_DIR).exists()
     assert ensure_clone(root, str(src), apply=True) == "cloned"
     assert ensure_clone(root, str(src), apply=True) == "present"
+
+
+def test_flatten_uses_local_main_and_disables_sending_to_source(tmp_path, monkeypatch):
+    src = _toolkit(tmp_path, {
+        "FORK.md": "Admin fork",
+        "lib/tools/grade_guardian.py": "# Stand-in for the installed hook target\n",
+        "tool.py": "main version",
+    })
+    _git(src, "switch", "-c", "feature")
+    (src / "tool.py").write_text("feature version", encoding="utf-8")
+    _git(src, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "feature")
+    root = tmp_path / "course"
+    root.mkdir()
+    _git(root, "init", "-q")
+    monkeypatch.setattr(cf, "TOOLKIT_CHECKOUT", src)
+
+    assert cf.main(["--course-root", str(root), "--no-token-check", "--apply"]) == 0
+    assert (root / "tool.py").read_text(encoding="utf-8") == "main version"
+    assert (root / ".env").read_text(encoding="utf-8") == "CANVAS_COURSE_ID=\n"
+    assert cf._git(root, "remote") == ""
+    assert cf._git(root / cf.CLONE_DIR, "remote", "get-url", "--push", "origin").strip() == "DISABLE"
+
+    _git(src, "switch", "main")
+    (src / "tool.py").write_text("main update", encoding="utf-8")
+    _git(src, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "update")
+    assert cf.main(["--course-root", str(root), "--no-token-check", "--pull", "--apply"]) == 0
+    assert (root / "tool.py").read_text(encoding="utf-8") == "main update"
+    assert cf._git(root, "check-ignore", ".env", ".canvas/index.json").splitlines() == [
+        ".env", ".canvas/index.json",
+    ]
+
+
+def test_flatten_refuses_a_network_source_before_updating(tmp_path, capsys):
+    src = _toolkit(tmp_path, {"FORK.md": "Admin fork"})
+    root = tmp_path / "course"
+    root.mkdir()
+    clone = root / cf.CLONE_DIR
+    _git(src, "clone", "-q", str(src), str(clone))
+    _git(clone, "remote", "set-url", "origin", "https://example.com/toolbox.git")
+
+    assert cf.main(["--course-root", str(root), "--no-token-check", "--pull", "--apply"]) == 2
+    assert "must point to a local fork" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------------
@@ -543,7 +585,9 @@ def test_resolve_distribution_raises_on_unknown_kind(tmp_path):
 def test_main_refuses_to_write_anything_on_a_broken_distribution_manifest(tmp_path, capsys, monkeypatch):
     """A broken manifest must leave the prior install and the clone untouched —
     never a partial flatten."""
-    src = _toolkit(tmp_path, {"distribution/manifest.yaml": "entries: [\n"})
+    src = _toolkit(tmp_path, {
+        "FORK.md": "Admin fork", "distribution/manifest.yaml": "entries: [\n",
+    })
     root = tmp_path / "course"
     root.mkdir()
     subprocess.run(["git", "clone", "-q", str(src), str(root / cf.CLONE_DIR)],
@@ -553,6 +597,7 @@ def test_main_refuses_to_write_anything_on_a_broken_distribution_manifest(tmp_pa
     rc = cf.main()
     assert rc != 0
     assert not (root / "lib").exists()
+    assert "distribution/manifest.yaml" in capsys.readouterr().err
 
 
 def test_legacy_full_manifest_migration_removes_now_excluded_paths(tmp_path):

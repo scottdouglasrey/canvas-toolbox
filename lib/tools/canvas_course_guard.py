@@ -11,16 +11,10 @@ This module checks before a tool writes:
   - GET /courses/:id?include[]=total_students   -> enrolled? (live section?)
   - GET /courses/:id/blueprint_subscriptions    -> Blueprint child?
 
-`enforce()` hard-stops a write when either is true (sys.exit(2)) unless
-the caller passes `allow_override=True` (from `--allow-enrolled`). On
-`mode="read"` it prints an advisory and continues. When the guard itself
-can't reach Canvas, a read warns and continues, but a write is refused
-(#535): skipping the check exactly when
-Canvas is flaky is how a write could land in an enrolled course or a Blueprint
-child unchecked. Either call failing counts (a 4xx on the Blueprint call doesn't:
-many courses have no access to it). A tool with `--allow-enrolled` lets an
-instructor go ahead on purpose; the per-student tools have no such flag, so they
-say to try again.
+The admin fork refuses any write to a Blueprint child or any course it cannot
+check. `--allow-enrolled` applies only after the course check confirms that
+the course is not a Blueprint child. On `mode="read"` the guard prints an
+advisory when a course is flagged or cannot be checked.
 
 Exception: an enrolled course that is still `unpublished` (students cannot
 see it yet — e.g. a section built before the term starts) is NOT a
@@ -193,22 +187,18 @@ def check_course_safety(
             "GET", f"{base_url}/api/v1/courses/{course_id}/blueprint_subscriptions",
             headers=headers, timeout=_TIMEOUT, client=requests,
         )
-        if resp.status_code >= 500 or resp.status_code in _cr._RETRY_STATUS:
-            # Canvas had trouble, or was still busy after the retries (a 429), so
-            # whether this is a Blueprint child is unknown (#535, #445).
+        if not 200 <= resp.status_code < 300:
             return ERROR, [f"GET /courses/{course_id}/blueprint_subscriptions returned "
                            f"{resp.status_code}: {resp.text[:150]}"], course_name
-        if resp.status_code < 400:
-            subs = resp.json() if resp.content else []
-            if isinstance(subs, list) and len(subs) > 0:
-                blueprint_child = True
-                reasons.append(
-                    f"Blueprint child — subscribed to {len(subs)} blueprint"
-                    f"{'s' if len(subs) != 1 else ''}"
-                )
-        # 4xx here is non-fatal: many courses simply have no subscriptions
-        # endpoint access; we already learned what we needed from the course
-        # object call. Fall through.
+        subs = resp.json()
+        if not isinstance(subs, list):
+            return ERROR, ["Canvas returned invalid Blueprint subscription data."], course_name
+        if subs:
+            blueprint_child = True
+            reasons.append(
+                f"Blueprint child — subscribed to {len(subs)} blueprint"
+                f"{'s' if len(subs) != 1 else ''}"
+            )
     except Exception as e:  # network / JSON error: the Blueprint half is unknown (#535)
         return ERROR, [f"GET /courses/{course_id}/blueprint_subscriptions: {e}"], course_name
 
@@ -239,17 +229,16 @@ def enforce(
     mode: str, allow_override: bool = False, label: str = "course",
     per_student: bool = False,
 ) -> None:
-    """Run the guard. On unsafe + mode='write' + not allow_override -> exit 2.
-    On unsafe + mode='read' -> advisory warning, continue.
-    On enrolled-but-unpublished -> advisory, continue (no override needed).
-    On guard error -> mode='read': warning, continue; mode='write': exit 2 unless
-    allow_override (#535), since a write the guard can't check must not go ahead.
+    """Refuse writes to Blueprint children and courses we cannot check.
+
+    The enrollment override applies to published, enrolled courses with a
+    confirmed destination. Reads and writes to unpublished enrolled courses
+    receive an advisory.
 
     per_student=True is for an intervention: a write for ONE student (an
     accommodation, marking work Excused, a submission on their behalf, #475). A
-    course with students enrolled is that write's normal target, so an enrolled
-    course or a Blueprint-child Course Section gets an advisory naming the course,
-    not a refusal. The folder and session-scope checks still refuse."""
+    course with students enrolled is that write's normal target. It gets an
+    advisory after the folder, session, and Blueprint checks pass."""
     if mode not in ("read", "write"):
         raise ValueError(f"mode must be 'read' or 'write', got {mode!r}")
 
@@ -267,7 +256,14 @@ def enforce(
     if verdict == SAFE:
         return
 
-    if per_student and verdict != ERROR:
+    blueprint_child = verdict in (BLUEPRINT_CHILD, ENROLLED_AND_BLUEPRINT_CHILD)
+    if mode == "write" and blueprint_child:
+        print(f"🔴 canvas_course_guard: REFUSING WRITE to {label} {course_id} "
+              f"('{name}'). This course is a Blueprint child. Make the change "
+              "in its Blueprint or Master.", file=sys.stderr)
+        sys.exit(2)
+
+    if per_student and verdict in (ENROLLED, ENROLLED_UNPUBLISHED):
         print(f"ℹ️  canvas_course_guard: {label} {course_id} ('{name}') — "
               f"{'; '.join(reasons)}. An intervention for one student (or one group) is written to the "
               f"course they are enrolled in; proceeding.", file=sys.stderr)
@@ -278,12 +274,6 @@ def enforce(
         if mode == "read":
             print(f"⚠️  canvas_course_guard: couldn't check {label} {course_id} — {why}. "
                   "Reading only, so going ahead.", file=sys.stderr)
-            return
-        if allow_override:
-            print(f"⚠️  canvas_course_guard: couldn't check {label} {course_id} — {why}.",
-                  file=sys.stderr)
-            print("    --allow-enrolled passed — proceeding with write despite the "
-                  "missing check.", file=sys.stderr)
             return
         print(f"🔴 canvas_course_guard: couldn't check {label} {course_id} with Canvas, "
               "so nothing was changed.", file=sys.stderr)

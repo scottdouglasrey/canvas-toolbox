@@ -1,11 +1,9 @@
 """Tests — the intervention tools run the course guard, set for an intervention (#475).
 
 P-LL4: every write tool calls canvas_course_guard.enforce() before it changes
-anything. The four intervention tools never did. Their normal target is the
-course the student is enrolled in (often a Blueprint-child Course Section), so
-per_student=True names that course in an advisory instead of refusing it. What
-still refuses: a folder opened above several courses, and a course outside the
-folder's declared scope (CB_COURSE_SWITCH aside).
+anything. Their normal target is the course the student is enrolled in, so
+per_student=True names a confirmed non-child course in an advisory. The admin
+fork refuses Blueprint children as well as unsafe course-folder scope.
 
 No network. The guard's own tests stub requests.get; the end-to-end runs point
 Canvas at a dead local address and expect the refusal before any call matters.
@@ -78,9 +76,11 @@ def test_a_live_course_is_allowed_with_an_advisory(monkeypatch, capsys, one_cour
     assert "Course Section S1" in err and "30 enrolled students" in err and "proceeding" in err
 
 
-def test_a_blueprint_child_section_is_allowed_with_an_advisory(monkeypatch, capsys, one_course):
+def test_a_blueprint_child_section_is_refused(monkeypatch, capsys, one_course):
     _course(monkeypatch, total_students=30, subs=[{"id": 1}])
-    enforce(_BASE, _HEADERS, _CID, mode="write", per_student=True)
+    with pytest.raises(SystemExit) as exc:
+        enforce(_BASE, _HEADERS, _CID, mode="write", per_student=True)
+    assert exc.value.code == 2
     assert "Blueprint child" in capsys.readouterr().err
 
 

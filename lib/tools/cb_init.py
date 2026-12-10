@@ -78,6 +78,7 @@ WHAT IT DOES NOT DO
     uv-managed and contained to the project's venv.
 
 USAGE
+  cb-init --course-root PATH --yes                      # install the flat local fork
   uv run python lib/tools/cb_init.py                     # interactive
   uv run python lib/tools/cb_init.py --yes               # non-interactive
   uv run python lib/tools/cb_init.py --check             # dry-run; no writes
@@ -1082,6 +1083,8 @@ def main() -> int:
         ),
     )
     parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
+    parser.add_argument("--course-root", type=Path,
+                        help="install the local fork into this existing course folder")
     parser.add_argument(
         "--mode", choices=["maintainer", "adopter"], default=None,
         help=("Default: auto-detected from `git remote get-url origin` "
@@ -1121,14 +1124,29 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    if args.course_root is not None:
+        from cb_flatten import main as flatten
+
+        root = args.course_root.resolve()
+        if not root.is_dir():
+            parser.error("Choose an existing course folder for the flat install.")
+        options = ["--course-root", str(root), "--no-token-check"]
+        if not args.check:
+            if not prompt_y_n(f"Install the local toolbox in {root}?", auto_yes=args.yes):
+                return 1
+            options.append("--apply")
+        return flatten(options)
+
     cwd = Path.cwd()
     print()
     print("=== canvas-toolbox cb-init v" + __version__ + " ===")
     print("    cwd:       " + str(cwd))
     print("    repo root: " + str(REPO_ROOT))
-    health, health_msg = clone_health(REPO_ROOT)
-    if health != "ok":
-        print("    ⚠ toolkit clone: " + health + " — updates will fail. " + health_msg)
+    in_local_fork = cwd.resolve() == REPO_ROOT and (REPO_ROOT / "FORK.md").is_file()
+    if not in_local_fork:
+        health, health_msg = clone_health(REPO_ROOT)
+        if health != "ok":
+            print("    ⚠ toolkit clone: " + health + " — updates will fail. " + health_msg)
 
     # Mode resolution — an explicit --mode always wins (e.g. forcing adopter
     # mode while testing from a maintainer checkout); auto-detection is the
@@ -1140,7 +1158,8 @@ def main() -> int:
     # silently ran adopter steps (Canvas sync, course AGENTS.md, course
     # .gitignore) against the toolkit's own repo. Auto-detection was already
     # computed correctly; it just was never made authoritative.
-    detected = detect_mode_from_remote(get_git_remote_origin())
+    detected = ("maintainer" if in_local_fork
+                else detect_mode_from_remote(get_git_remote_origin()))
     if args.mode is not None:
         mode = args.mode
         if mode != detected:

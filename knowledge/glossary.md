@@ -6,6 +6,11 @@ agents, and code say the same thing.
 
 ## Language
 
+**Admin fork**
+A local copy of the Canvas Toolbox for an instructional designer with Canvas
+administrator access. It installs its tooling into separate local course folders
+and uses stricter rules for Blueprint-associated Course Sections.
+
 ### People
 
 **User**:

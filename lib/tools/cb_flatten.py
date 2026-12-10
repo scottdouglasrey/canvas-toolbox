@@ -108,6 +108,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -129,7 +130,7 @@ from merge_cleanup import (
 
 # Reused rather than reimplemented — architecture-agnostic (operate on .env text
 # or a token/URL pair, not on the nested-vs-flat distinction).
-from cb_init import env_stub_content, smoke_test_canvas
+from cb_init import smoke_test_canvas
 
 # The CLAUDE.md shim — cb_update.py's own main() already installs this on every
 # UPDATE. FOUND FOR REAL auditing the fresh-install path (#317 follow-up): this
@@ -175,7 +176,7 @@ except ImportError:
         pass
 
 CLONE_DIR = ".canvas-toolbox"
-DEFAULT_REMOTE = "https://github.com/chaz-clark/canvas-toolbox.git"
+TOOLKIT_CHECKOUT = Path(__file__).resolve().parents[2]
 DISTRIBUTION_MANIFEST = "distribution/manifest.yaml"
 
 #: Paths the flatten never writes. AGENTS.md and .gitignore are HYBRID — the
@@ -202,7 +203,8 @@ GI_END = "# <<< canvas-toolbox flattened files <<<"
 #: EMPTY .canvas-toolbox/ directory instead of the toolkit. Listed by name
 #: (not CLONE_DIR the variable) so a stale rendered block in an old course's
 #: .gitignore still reads correctly without needing this module to run.
-RUNTIME_IGNORES = ("__pycache__/", "*.pyc", "*.pyo", ".venv/", ".canvas-toolbox/")
+RUNTIME_IGNORES = ("__pycache__/", "*.pyc", "*.pyo", ".venv/", ".canvas-toolbox/",
+                   ".env", ".canvas/")
 
 
 # ---------------------------------------------------------------------------
@@ -377,12 +379,46 @@ def clone_is_pristine(clone: Path) -> bool:
 def ensure_clone(course_root: Path, remote: str, apply: bool) -> str:
     """present / would-clone / cloned / DIRTY."""
     clone = course_root / CLONE_DIR
-    if (clone / ".git").is_dir():
+    if (clone / ".git").exists():
         return "present" if clone_is_pristine(clone) else "DIRTY"
     if not apply:
         return "would-clone"
-    subprocess.run(["git", "clone", "--quiet", remote, str(clone)], check=True)
+    subprocess.run(
+        ["git", "clone", "--quiet", "--branch", "main", "--single-branch",
+         "--config", "remote.origin.pushurl=DISABLE", "--", remote, str(clone)],
+        check=True, env={**os.environ, "GIT_ALLOW_PROTOCOL": "file"},
+    )
     return "cloned"
+
+
+def local_toolkit_source(root: Path, requested: Path | None, pull: bool) -> Path:
+    """Find the local fork and check it before cloning or fetching anything."""
+    clone = root / CLONE_DIR
+    if (clone / ".git").exists():
+        configured = Path(_git(clone, "remote", "get-url", "origin").strip())
+        if not configured.is_absolute():
+            raise ValueError("The installed toolbox must point to a local fork on this computer.")
+        source = configured.resolve()
+        if requested is not None and source != requested.resolve():
+            raise ValueError("This toolbox is already installed from a different source.")
+        if not pull:
+            try:
+                _git(clone, "cat-file", "-e", "HEAD:FORK.md")
+            except subprocess.CalledProcessError:
+                raise ValueError("The installed toolbox does not contain the admin fork.") from None
+            return source
+    else:
+        source = (requested or TOOLKIT_CHECKOUT).resolve()
+
+    if source.is_relative_to(root) or root.is_relative_to(source):
+        raise ValueError("Choose a course folder separate from the local toolbox checkout.")
+    if not (source / ".git").exists():
+        raise ValueError("The toolbox source must be a local Git checkout of the admin fork.")
+    try:
+        _git(source, "cat-file", "-e", "refs/heads/main:FORK.md")
+    except subprocess.CalledProcessError:
+        raise ValueError("The local toolbox's main branch must contain the admin fork.") from None
+    return source
 
 
 # ---------------------------------------------------------------------------
@@ -632,7 +668,6 @@ def _resolve_credentials(course_root: Path) -> tuple[dict[str, str], dict[str, s
     CWD-anchored upward walk — cb_flatten takes an explicit --course-root that
     need not be the process's CWD, so a CWD-based check could silently answer
     for the wrong repo."""
-    import os
     file_values = _parse_env_file(course_root / ".env")
     global_values: dict[str, str] = {}
     if _global_credential_values is not None:
@@ -663,34 +698,20 @@ def credentials_resolve(course_root: Path) -> tuple[bool, str]:
     return True, where
 
 
-def ensure_env_stub(course_root: Path, apply: bool) -> str:
-    """present/resolved-elsewhere/blank/would-write/written.
-
-    Checks `credentials_resolve()` (the per-key merge) FIRST, regardless of
-    whether a .env file exists — a course whose .env holds CANVAS_BASE_URL
-    while CANVAS_API_TOKEN comes from ~/.canvas/config is fully resolved and
-    must not be reported as blank just because neither source alone has both
-    keys."""
+def ensure_env_stub(course_root: Path, apply: bool, check_credentials: bool = True) -> str:
+    """Keep existing course settings or create a course ID stub."""
     env_path = course_root / ".env"
-    resolved, where = credentials_resolve(course_root)
-    if resolved:
-        if env_path.is_file():
-            return f"credentials resolve ({where}) — .env present, nothing to add"
-        return f"credentials already resolve from {where} — no .env needed"
     if env_path.is_file():
-        return ("exists, but CANVAS_API_TOKEN/CANVAS_BASE_URL don't fully resolve from "
-                "any source (environment, this .env, or ~/.canvas/config) — fill in "
-                "whichever is missing")
+        if not check_credentials:
+            return "course settings present"
+        resolved, where = credentials_resolve(course_root)
+        if resolved:
+            return f"credentials resolve ({where}) — .env present, nothing to add"
+        return "course settings present, but Canvas credentials don't fully resolve from the token file"
     if not apply:
         return f"would write a stub to {env_path}"
-    # scaffold/.env.example, not cb_init's own default (REPO_ROOT/.env.example) —
-    # that default resolves relative to wherever cb_init.py itself is running
-    # FROM, which in flattened-course invocation is the course root, and the
-    # course-facing template lives under scaffold/, not at the course root.
-    env_path.write_text(
-        env_stub_content(course_root / "scaffold" / ".env.example"), encoding="utf-8"
-    )
-    return f"wrote a stub to {env_path} — fill CANVAS_API_TOKEN/CANVAS_BASE_URL, then re-run"
+    env_path.write_text("CANVAS_COURSE_ID=\n", encoding="utf-8")
+    return "wrote the course ID stub"
 
 
 def canvas_smoke_test(course_root: Path) -> tuple[bool, str]:
@@ -982,15 +1003,16 @@ def update_ping_lines(root: Path, clone: Path) -> list[str]:
     return status_lines(report_update(root, version_of(clone), "flat"), "lib/tools/")
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     force_utf8_console()
     ap = argparse.ArgumentParser(
         description="Flatten the toolkit into the course root from a hidden clone.")
     ap.add_argument("--course-root", type=Path, default=Path.cwd())
-    ap.add_argument("--remote", default=DEFAULT_REMOTE)
+    ap.add_argument("--remote", type=Path, help="path to the local admin fork")
     ap.add_argument("--pull", action="store_true",
                     help="git pull the hidden clone first, then re-sync")
     ap.add_argument("--apply", action="store_true", help="write (else dry-run)")
+    ap.add_argument("--no-token-check", action="store_true", help="skip the Canvas credential check")
     ap.add_argument(
         "--approve", action="append", default=[], metavar="PACKAGE_ID",
         help="No longer needed (#413): an update lists what's new for the agent to "
@@ -1013,9 +1035,9 @@ def main() -> int:
              ".gitignore keeps out only the files it lists (#659). Ask the instructor "
              "first; this flag records their yes.",
     )
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
-    root: Path = args.course_root
+    root = args.course_root.resolve()
     clone = root / CLONE_DIR
 
     if (clone / ".git").exists():
@@ -1027,7 +1049,13 @@ def main() -> int:
                   file=sys.stderr)
             return 2
 
-    status = ensure_clone(root, args.remote, args.apply)
+    try:
+        source = local_toolkit_source(root, args.remote, args.pull)
+        status = ensure_clone(root, str(source), args.apply)
+    except (ValueError, subprocess.CalledProcessError) as exc:
+        print(f"Could not install the local toolbox. {exc}", file=sys.stderr)
+        return 2
+    print(f"local toolbox source: {source}")
     print(f"hidden clone {CLONE_DIR}/: {status}")
     if status == "DIRTY":
         print("  🔴 the clone has local modifications. It must stay pristine so a "
@@ -1042,12 +1070,16 @@ def main() -> int:
         print(f"pulling {CLONE_DIR}/ …")
         if args.apply:
             try:
-                out = _git(clone, "pull", "--ff-only")
+                pull = subprocess.run(
+                    ["git", "-C", str(clone), "pull", "--ff-only", "origin", "main"],
+                    capture_output=True, text=True, check=True,
+                    env={**os.environ, "GIT_ALLOW_PROTOCOL": "file"},
+                )
+                out = pull.stdout
             except subprocess.CalledProcessError as e:
                 hint = explain_pull_failure(e.stderr or "")
-                if not hint:
-                    raise
-                print(f"  ✗ {hint}")
+                print(f"  ✗ {hint or 'The installed toolbox could not update from the local fork.'}",
+                      file=sys.stderr)
                 return 2
             print("  " + (out.strip().splitlines()[-1] if out.strip() else "pulled"))
         else:
@@ -1135,7 +1167,7 @@ def main() -> int:
               "(same instructions as above) before this repo is considered current.")
 
     print("\nbootstrap:")
-    env_status = ensure_env_stub(root, args.apply)
+    env_status = ensure_env_stub(root, args.apply, check_credentials=not args.no_token_check)
     print(f"  .env: {env_status}")
     from _grading_area import (SELECTIVE_ASK, describe, ensure_grading_area,
                                tighten_grading_gitignore)  # #653, #659
@@ -1184,11 +1216,11 @@ def main() -> int:
         print("\nDRY RUN — re-run with --apply to write.")
         return 0
 
-    smoke_ok, smoke_msg = canvas_smoke_test(root)
+    smoke_ok, smoke_msg = ((True, "skipped") if args.no_token_check else canvas_smoke_test(root))
     print(f"  Canvas API smoke test: {smoke_msg}")
     if not smoke_ok:
-        print("    ↳ check CANVAS_API_TOKEN / CANVAS_BASE_URL in .env — this does "
-              "not block the install, only the token check.")
+        print("    ↳ check the Canvas token and Canvas address in the token file.")
+        return 2
 
     print("\nverification:")
     results = verification_report(root, clone, to_delete)

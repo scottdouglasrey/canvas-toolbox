@@ -213,6 +213,46 @@ is required before Canvas writes.
 
 ---
 
+<!-- BEGIN ADMIN FORK RULES -->
+## Admin fork rules
+
+These rules take precedence for the local admin fork and for course folders it
+installs. Work in one Codex thread per course. Keep each course folder's own course
+ID and follow the existing course check.
+
+- Keep course content and its Git history on this computer. Refuse requests to add
+  a Git remote to a course folder. The approved off-computer copies are Canvas
+  (the Master), Canvas exports and Git bundles the user saves to university-approved
+  storage. Keep the toolbox code local until the user authorizes a remote for it.
+- Keep the Canvas token only in `~/.canvas/config` and course settings in `.env`.
+  Never read or display the token file, put a token in chat or logs, or open the token
+  file in an editor with AI access. A toolkit tool may use the token in-process.
+- Stop and report if the Canvas API fails. Offer token renewal on a 401. Use the
+  API through the toolbox and leave the signed-in browser to the user.
+- Keep student names out of agent context, notes, logs, `IMPROVEMENTS.md` and commit
+  messages. Follow the existing local-only and de-identification rules.
+- Preview every Canvas write and wait for the user to confirm it. Refuse writes to
+  a Course Section associated with a Blueprint, including one-student changes.
+  The user runs Blueprint syncs manually in Canvas.
+- Compare Canvas with the local copy before working and again before every Canvas
+  update. Compare again before local work whenever the ChatGPT Canvas plugin was
+  used on the course. Commit after each refresh from Canvas and before each Canvas
+  update. Log each update in `CHANGES.md`. If the same item changed in both places,
+  show both versions and let the user choose.
+- During a pilot, follow the project rules. Keep the toolkit version fixed unless
+  the user approves a named fix. After an approved update to the Dev course and
+  semester Blueprint, compare them. Flag changes that affect past due dates,
+  graded work with submissions or attempts, or content students can see.
+- Check the scope of the mirror before editing. New Quizzes can have read-only
+  stimulus and item-bank items. Files and images need separate handling. External
+  tool settings, account outcomes, and some course settings have partial or no
+  coverage. Tell the user when part of a change will be absent from course history.
+- Make toolbox changes on a local feature branch in small commits. Merge to local
+  `main` after tests pass. The GitHub pull request rules below apply to the upstream
+  repository. Test Canvas-writing features only in a sandbox course without students
+  that the user names.
+<!-- END ADMIN FORK RULES -->
+
 ## Working style
 
 Every contributor — human or LLM — operates under the behavioral discipline in

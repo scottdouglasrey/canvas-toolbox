@@ -778,6 +778,8 @@ def main() -> int:
             argv.append("--allow-rules")
         if args.tighten_grading:
             argv.append("--tighten-grading")
+        if args.no_token_check:
+            argv.append("--no-token-check")
         old_argv, sys.argv = sys.argv, [sys.argv[0], *argv]
         try:
             return _cb_flatten.main()
@@ -790,6 +792,9 @@ def main() -> int:
     toolkit_subdir = REPO_ROOT.name  # e.g. 'canvas-toolbox'
 
     if args.pull:
+        if (REPO_ROOT / "FORK.md").is_file():
+            print("The admin fork updates course folders through the flat install.", file=sys.stderr)
+            return 2
         # Pull the VENDORED toolkit in its own dir — never the course repo, never a
         # hand-typed `cd`. Then re-exec the freshly-pulled tool (no --pull) so its
         # updated logic + pointer text apply this run, not next.

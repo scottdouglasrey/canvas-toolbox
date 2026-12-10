@@ -113,13 +113,11 @@ def test_course_fetch_4xx_is_error(monkeypatch):
     assert verdict == ERROR
 
 
-def test_subs_endpoint_403_does_not_downgrade_verdict(monkeypatch):
-    """Many courses 4xx on blueprint_subscriptions; the course-object call
-    already told us what we needed."""
+def test_subs_endpoint_403_leaves_blueprint_status_unconfirmed(monkeypatch):
     _mock(monkeypatch, total_students=25, workflow_state="available",
           subs_status=403)
     verdict, _reasons, _ = check_course_safety(_BASE, _HEADERS, _CID)
-    assert verdict == ENROLLED
+    assert verdict == ERROR
 
 
 # ---------------------------------------------------------------------------
@@ -159,6 +157,15 @@ def test_enforce_unpublished_but_blueprint_child_still_exits_2(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         enforce(_BASE, _HEADERS, _CID, mode="write")
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("options", [{"allow_override": True}, {"per_student": True}])
+def test_blueprint_child_write_has_no_exception(monkeypatch, capsys, options):
+    _mock(monkeypatch, total_students=25, subs=[{"id": 1}])
+    with pytest.raises(SystemExit) as exc:
+        enforce(_BASE, _HEADERS, _CID, mode="write", **options)
+    assert exc.value.code == 2
+    assert "Blueprint child" in capsys.readouterr().err
 
 
 def test_enforce_read_mode_is_advisory_never_blocks(monkeypatch, capsys):
@@ -203,10 +210,12 @@ def test_enforce_guard_error_on_a_read_warns_and_continues(monkeypatch, capsys):
     assert "couldn't check" in capsys.readouterr().err
 
 
-def test_enforce_guard_error_write_goes_ahead_with_allow_enrolled(monkeypatch, capsys):
+def test_enforce_guard_error_refuses_a_write_even_with_allow_enrolled(monkeypatch, capsys):
     _mock(monkeypatch, course_status=500)
-    enforce(_BASE, _HEADERS, _CID, mode="write", allow_override=True)
-    assert "--allow-enrolled passed" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as exc:
+        enforce(_BASE, _HEADERS, _CID, mode="write", allow_override=True)
+    assert exc.value.code == 2
+    assert "nothing was changed" in capsys.readouterr().err
 
 
 def test_enforce_guard_error_refuses_a_one_student_write_too(monkeypatch):
