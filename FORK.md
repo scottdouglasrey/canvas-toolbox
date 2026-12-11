@@ -1,8 +1,13 @@
 # Canvas Toolbox admin fork
 
+Adapted from [chaz-clark/canvas-toolbox](https://github.com/chaz-clark/canvas-toolbox)
+by Chaz Clark, under its MIT license; the original `LICENSE` and copyright notice
+are kept unchanged. Published at
+[scottdouglasrey/canvas-toolbox](https://github.com/scottdouglasrey/canvas-toolbox).
+
 Last merged upstream version is **2.24.0** (`v2.24.0`, commit `357c356546fb`).
 
-The toolbox stays on this computer. `upstream` is the original toolbox's
+`origin` is this fork's GitHub repo. `upstream` is the original toolbox's
 download-only Git connection, with its push URL set to `DISABLE`. A course
 folder has its own local Git history. The hidden `.canvas-toolbox/` in a course
 folder is a separate copy of the tooling. Its `origin` points to this checkout
@@ -94,6 +99,7 @@ change.
 
 | File | Reason |
 | --- | --- |
+| `README.md` | Credit the original toolbox and link to `FORK.md`. |
 | `AGENTS.md` | Add the marked admin fork rules and route token renewal, reconciliation, projects, Quick Changes, reports, course comparison, and pilot work to their skills. |
 | `knowledge/glossary.md` | Define the admin fork's reconciliation and project vocabulary. |
 | `skills/course-build/SKILL.md` and its generated copies | Direct ongoing course edits to reconciliation and pilot work to the pilot rules. |

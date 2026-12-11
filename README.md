@@ -1,5 +1,7 @@
 # Canvas Toolbox
 
+> **About this version:** an adaptation of [chaz-clark/canvas-toolbox](https://github.com/chaz-clark/canvas-toolbox) by Chaz Clark, extended for instructional designers who work across many courses (project setup and stages, Quick Changes, reconciliation with Canvas, course comparisons, pilot workflows and archiving). The original MIT license and copyright notice are retained. See [FORK.md](FORK.md) for every change from the original.
+
 [![CI](https://github.com/chaz-clark/canvas-toolbox/actions/workflows/ci.yml/badge.svg)](https://github.com/chaz-clark/canvas-toolbox/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT) [![Python 3.14+](https://img.shields.io/badge/python-3.14+-blue.svg)](https://www.python.org/downloads/)
 
 **FERPA-safe AI-assisted Canvas LMS toolkit. Your voice, your judgment, honestly disclosed — you're always in the loop. Your students' privacy is #1.**

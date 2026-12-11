@@ -75,7 +75,7 @@ Open one course folder per Codex thread. Load the matching skill before acting.
 - Keep course files and Git history on this computer. Refuse course Git
   remotes. The approved off-computer copies are the Canvas Master and exports
   or bundles the instructor saves in university-approved storage. Keep the
-  toolbox code local unless the user authorizes a remote.
+  toolbox checkout, never a course folder, may have a GitHub remote.
 - Follow [course lifecycle](knowledge/course_lifecycle.md) for the Dev-to-Master
   transition, semester Blueprints and sections. The project README records
   the copy source. An unattached Master is normal. Use the README stage for
@@ -119,10 +119,12 @@ Open one course folder per Codex thread. Load the matching skill before acting.
   intended outcome, plan the change, stop on the first defect, find its
   cause and prevent it recurring. Verify with real course data and use a
   named sandbox when testing writes. Ground teaching work in
-  [instructional knowledge](lib/agents/knowledge/README.md). Read the
-  [Canvas API knowledge](lib/agents/knowledge/canvas_api_knowledge.md) and
-  [lessons](lib/agents/knowledge/canvas_api_lessons_learned.md) before a write
-  or audit.
+  [instructional knowledge](lib/agents/knowledge/README.md). The sanctioned
+  tools already apply known Canvas API behavior. Search (don't read in full)
+  the [Canvas API knowledge](lib/agents/knowledge/canvas_api_knowledge.md) and
+  [lessons](lib/agents/knowledge/canvas_api_lessons_learned.md) for the item
+  type involved when a write or audit fails, or before a Canvas operation the
+  toolkit has no sanctioned tool for.
 - Use `uv run` for toolkit commands. Explain changes in course terms and
   complete the work for the instructor. Use the [toolkit glossary](knowledge/glossary.md);
   add course terms to `GLOSSARY.md` and link it from `GLOSSARY-MAP.md`. Match

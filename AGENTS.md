@@ -223,7 +223,8 @@ ID and follow the existing course check.
 - Keep course content and its Git history on this computer. Refuse requests to add
   a Git remote to a course folder. The approved off-computer copies are Canvas
   (the Master), Canvas exports and Git bundles the user saves to university-approved
-  storage. Keep the toolbox code local until the user authorizes a remote for it.
+  storage. The toolbox code (this checkout only) is published to the user's
+  GitHub repo as `origin`; course folders and their history never get a remote.
 - Use the [course lifecycle](knowledge/course_lifecycle.md) for Master, semester Blueprint,
   section and modality decisions. Read pilot status from the project README or ask
   the instructor when there is no project record.
