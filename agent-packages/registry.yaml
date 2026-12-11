@@ -19,8 +19,9 @@ packages:
   - project-archive
   - multi-course-changes
   - improve
+  - planning-interview
   - scheduled-peer-review
-  tool_count: 52
+  tool_count: 55
 - id: grading
   version: 2.0.0
   name: Grading
@@ -29,7 +30,8 @@ packages:
   - grading
   - ferpa-deid
   - voicing
-  tool_count: 50
+  - printing
+  tool_count: 52
 - id: student-support
   version: 2.0.0
   name: Student Support
@@ -37,4 +39,4 @@ packages:
   skills:
   - accommodations
   - title-iv
-  tool_count: 8
+  tool_count: 9

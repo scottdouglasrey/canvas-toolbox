@@ -26,11 +26,22 @@ Open one course folder per Codex thread. Load the matching skill before acting.
 
 - Search `lib/tools/` before any Canvas operation. Use the sanctioned tool.
   If the operation needs a new writer, propose it and ask. Never improvise a
-  Canvas write or work around the course guard or a blocked tool.
+  Canvas write or work around the course guard or a blocked tool. Course data
+  also goes through a tool, never an improvised `python -c` or heredoc; if no
+  tool fits, propose one.
 - Preview the exact course, items and effect before every Canvas write. Wait
   for the instructor's clear approval for that run. Use the tool's confirmation
   gate. In an agent without a permission prompt, ask in chat and wait for a
-  clear yes. Silence and vague replies are insufficient.
+  clear yes. Silence and vague replies are insufficient. In Codex every Canvas
+  change asks, even after "always approve"; tell the instructor first there too.
+- Automatic mode only on the instructor's request (`automatic_mode.py --on`; its
+  prompt is their yes). Then one change they said yes to in chat runs without the
+  click, one per message. AI-drafted grades and comments, changes outside Canvas
+  and a second change still ask. If a tool says it's on, tell them once; "turn off
+  automatic mode" means `--off`.
+- At a natural break, and at session start with `--session-start`, run
+  `update_reminder.py --check`. If it prints a question, ask it and follow its
+  note. Never update Canvas without the instructor's yes.
 - For grades and comments, read the sanctioned writer's docstring and follow the
   grading skill and its human-review and disclosure gates. Review AI-drafted
   grades with the instructor and hand off the final human confirmation only
@@ -64,7 +75,8 @@ Open one course folder per Codex thread. Load the matching skill before acting.
   log, ask for in chat, or open the token file in an AI-enabled editor.
   Use the supported toolbox tools to check or move credentials. If a token is
   pasted in chat, ask the instructor to revoke it and create a new one.
-- Stop and report Canvas API failures. On 401 offer the token-renewal skill.
+- Stop and report Canvas API failures. On 401, or when a tool says Canvas
+  refused the token, offer the token-renewal skill.
   Tell the instructor before opening the password popup. Use the skill's
   local editor fallback and verification if a popup is unavailable. Leave
   the signed-in Canvas browser to the instructor.
@@ -151,6 +163,7 @@ Open one course folder per Codex thread. Load the matching skill before acting.
 | improve | Improvement cards and course backlog |
 | multi-course-changes | One reviewed content edit across several courses |
 | pilot-changes | Approved Master and Blueprint changes during a pilot |
+| planning-interview | Questions, each with a recommendation, before changing the course after an audit or building an AI workflow |
 | pilot-meeting | De-identified weekly feedback and improvement cards |
 | project-archive | Archive checklist, exports and backup confirmation |
 | project-setup | New projects and later courses, roles and modality |
@@ -160,6 +173,6 @@ Open one course folder per Codex thread. Load the matching skill before acting.
 | token-renewal | A requested renewal or Canvas 401 |
 
 Optional skills, when installed: `grading` for grades and feedback, `voicing`
-for student-facing text, `title-iv` for engagement and withdrawal compliance,
+for student-facing text, `printing` for printing student work for review, `title-iv` for engagement and withdrawal compliance,
 and `scheduled-peer-review` for the optional scheduled pairing workflow.
 Ask to enable the matching skill before starting work that needs it.

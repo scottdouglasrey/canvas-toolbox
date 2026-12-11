@@ -321,6 +321,46 @@ def _skill_frontmatter_issues(
     return issues
 
 
+# A file name, a flag (after a space or punctuation), or a snake_case tool name.
+_TOOL_OR_FLAG = re.compile(r"\w\.py\b|(?<![\w-])--?[a-z]|\b[a-z]+_[a-z0-9_]+\b")
+# A sentence break is an end mark then a capital, so "e.g. quizzes" stays one sentence.
+_SECOND_SENTENCE = re.compile(r"[.!?]\s+[A-Z]")
+
+
+def _summary_problem(summary: str) -> str | None:
+    """A tool summary is one plain sentence about the course (#781): it is what an
+    instructor reads and what an agent picks a tool by, so no tool or flag names."""
+    if _TOOL_OR_FLAG.search(summary):
+        return "summary must not name a tool or a flag"
+    if _SECOND_SENTENCE.search(summary.strip()):
+        return "summary must be one sentence"
+    return None
+
+
+def _route_issues(tool: dict, effect: Any, source: str, location: str) -> list[Issue]:
+    """How a tool changes Canvas (#814): every Canvas writer says, and only they do; a
+    `direct` one says in one plain sentence why the course folder can't carry it."""
+    route, why = tool.get("canvas_route"), tool.get("canvas_route_why")
+    out = []
+    if effect in CANVAS_EFFECTS and not route:
+        out.append(Issue(source, "canvas-route-missing", f"{location}.canvas_route",
+                         "A tool that changes Canvas must say how: canvas_route folder, "
+                         "direct or other_course"))
+    if route and effect not in CANVAS_EFFECTS:
+        out.append(Issue(source, "canvas-route-not-a-writer", f"{location}.canvas_route",
+                         "canvas_route is only for a tool that changes Canvas"))
+    if route == "direct" and not why:
+        out.append(Issue(source, "canvas-route-why-missing", f"{location}.canvas_route_why",
+                         "A direct tool must say why the course folder can't carry the change"))
+    if why and route != "direct":
+        out.append(Issue(source, "canvas-route-why-not-direct", f"{location}.canvas_route_why",
+                         "canvas_route_why is only for canvas_route: direct"))
+    if isinstance(why, str) and (problem := _summary_problem(why)):
+        out.append(Issue(source, "canvas-route-why-wording", f"{location}.canvas_route_why",
+                         problem.replace("summary", "canvas_route_why")))
+    return out
+
+
 def validate_package_document(
     document: Any,
     *,
@@ -366,7 +406,7 @@ def validate_package_document(
             expected="tree",
         )
         issues.extend(path_issues)
-        if not path_issues and isinstance(skill.get("id"), str):
+        if not path_issues and isinstance(value, str) and isinstance(skill.get("id"), str):
             issues.extend(
                 _skill_frontmatter_issues(skill_root / value, skill["id"], source, location)
             )
@@ -383,6 +423,9 @@ def validate_package_document(
                 )
             )
 
+    skill_ids: set[str] = {
+        s["id"] for s in document.get("skills", []) if isinstance(s, dict) and isinstance(s.get("id"), str)
+    }
     for index, tool in enumerate(document.get("tools", [])):
         if not isinstance(tool, dict):
             continue
@@ -404,6 +447,15 @@ def validate_package_document(
             )
         effect = tool.get("effect")
         approval = tool.get("approval")
+        if effect == "external_write" and approval != "always":
+            issues.append(
+                Issue(
+                    source,
+                    "writer-approval",
+                    f"{location}.approval",
+                    "Writers to an outside service require approval: always",
+                )
+            )
         if effect in CANVAS_EFFECTS and approval != "always":
             issues.append(
                 Issue(
@@ -413,7 +465,17 @@ def validate_package_document(
                     "Canvas writers require approval: always",
                 )
             )
-        required_effect = CONSTITUTIONAL_WRITERS.get(command)
+        skill = tool.get("skill")
+        if isinstance(skill, str) and skill not in skill_ids:
+            issues.append(
+                Issue(source, "unknown-skill", f"{location}.skill",
+                      f"skill must be one of this package's skills: {', '.join(sorted(skill_ids))}")
+            )
+        summary = tool.get("summary")
+        if isinstance(summary, str) and (problem := _summary_problem(summary)):
+            issues.append(Issue(source, "summary-wording", f"{location}.summary", problem))
+        issues.extend(_route_issues(tool, effect, source, location))
+        required_effect = CONSTITUTIONAL_WRITERS.get(command) if isinstance(command, str) else None
         if required_effect and effect != required_effect:
             issues.append(
                 Issue(

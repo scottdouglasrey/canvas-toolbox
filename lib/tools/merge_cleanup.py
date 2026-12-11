@@ -54,22 +54,16 @@ except ImportError:
     def force_utf8_console() -> None:
         pass
 
-try:
-    # Same single source of truth cb_init.py uses (#207) — nested-mode course
-    # content gets the identical grading pointer either tool writes it.
-    from sync_grading_protocol import POINTER_BLOCK as GRADING_POINTER_BLOCK
-except ImportError:
-    GRADING_POINTER_BLOCK = (
-        "<!-- canvas-toolbox:grading-protocol-pointer -->\n\n"
-        "## ⚠️ Grading — HG-5: the instructor decides\n\n"
-        "AI-assisted grading is decision support, not autonomy. Never send AI-drafted "
-        "grades to Canvas without human review. Full protocol: canvas-toolbox/AGENTS.md → "
-        '"AI Grading Protocol — HG-5".\n\n'
-        "<!-- /canvas-toolbox:grading-protocol-pointer -->"
-    )
-
 COURSE_MARKER = "<!-- canvas-toolbox:course-content -->"
 COURSE_END = "<!-- /canvas-toolbox:course-content -->"
+
+# #704: AGENTS.md sections only for changing the toolkit sit between these; a
+# course folder's copy of the constitution leaves them out (course_constitution).
+TOOLKIT_ONLY_START = "<!-- canvas-toolbox:toolkit-only"
+TOOLKIT_ONLY_END = "<!-- /canvas-toolbox:toolkit-only -->"
+# Codex loads at most 32 KiB of project instructions; the course copy must leave
+# room under it for the course's own section.
+CODEX_BUDGET_BYTES = 32 * 1024
 
 SOFT_WARN_LINES = 800
 HARD_FLAG_LINES = 1200
@@ -116,7 +110,29 @@ def split_merged(text: str) -> tuple[str, str | None]:
     return toolkit, course
 
 
-def default_course_content(*, flat: bool) -> str:
+def course_constitution(text: str) -> str:
+    """The constitution as a course folder gets it: AGENTS.md without the
+    toolkit-only sections (#704). Pure. Raises ValueError on an unmatched
+    marker, so a mis-edited AGENTS.md stops the copy instead of leaking or
+    dropping a section."""
+    out, rest = [], text
+    while True:
+        i = rest.find(TOOLKIT_ONLY_START)
+        j = rest.find(TOOLKIT_ONLY_END)
+        if i == -1:
+            if j != -1:
+                raise ValueError("toolkit-only end marker with no start marker in AGENTS.md")
+            out.append(rest)
+            return "".join(out)
+        if j == -1 or j < i:
+            raise ValueError("toolkit-only start marker with no end marker in AGENTS.md")
+        if rest.find(TOOLKIT_ONLY_START, i + 1, j) != -1:
+            raise ValueError("nested toolkit-only markers in AGENTS.md")
+        out.append(rest[:i])
+        rest = rest[j + len(TOOLKIT_ONLY_END):].removeprefix("\n")
+
+
+def default_course_content(*, flat: bool, own_project: bool = False) -> str:
     """The starter course-half body for a FIRST-TIME AGENTS.md — no prior course
     content exists to merge, so `apply_agents_md_step`'s "fresh" case (cb_flatten.py)
     and `step_12_generate_agents_md`'s nested stub (cb_init.py) both need SOMETHING
@@ -131,59 +147,67 @@ def default_course_content(*, flat: bool) -> str:
     and nested can never drift into two different "first course section" experiences
     again.
 
-    `flat=True` drops the `canvas-toolbox/` path prefix nested installs need — in
-    flat layout the toolkit's own files sit directly at the course root, not under a
-    visible subdirectory."""
-    if flat:
-        pointer = (
-            "## ⚠️ Using canvas-toolbox — constitution + skills\n\n"
-            "This course uses **canvas-toolbox**, flattened into this repo from a "
-            "hidden pristine clone (`.canvas-toolbox/`). Its always-on rules — FERPA "
-            "discipline, the Canvas-write safety doctrine + the `grade_guardian` hook, "
-            "and behavioral principles — live above, in this same file's constitution "
-            "half. Mode-specific procedure lives in **operating-mode skills** under "
-            "`.claude/skills/`: `grading`, `course-build`, `audit`, `accommodations`, "
-            "`ferpa-deid`, `title-iv`, `voicing`, `improve`. Load the skill that "
-            "matches your task.\n\n"
-            "**Grading is HG-5 — the instructor decides.** AI grading is decision "
-            "support, not autonomy: grade → **show the feedback in chat** → "
-            "`grader_push.py --mark-reviewed --yes` → `--update --yes`. `--yes` is "
-            "honored (no terminal — never send faculty to a shell), but the "
-            "`grade_guardian` hook fires an in-chat **permission pop-up** at BOTH the "
-            "review and the grade update: the instructor clicks to approve — an agent cannot "
-            "skip it or self-attest. When a gate blocks you, get the human — never "
-            "stack `--force`/`--regrade` to route around it, and never hand-write a "
-            "Canvas write (the `grade_guardian` hook blocks that at create/edit/run)."
-        )
-        tools_reminder = (
-            "## ⚠️ Use the vendored tools — don't reimplement them\n\n"
-            "Before implementing **any** Canvas operation, search `lib/tools/` first — "
-            "use the tool if it exists, propose one if it doesn't, and **never "
-            "hand-write a Canvas API script**. The toolkit was generalized *from* "
-            "course scripts, so a local copy silently misses every safety fix the "
-            "vendored tool has gained (the duplicate-comment, empty-comment, and "
-            "stuck-workflow-state bugs all came from custom scripts). Full rationale + "
-            "the custom→vendored **migration map**: "
-            "`lib/agents/knowledge/toolkit_reuse_knowledge.md`. The `grade_guardian` "
-            "hook (installed by `cb-init`) enforces this at the harness."
-        )
-        run_line = "uv run python lib/tools/course_audit.py --help"
-    else:
-        pointer = GRADING_POINTER_BLOCK
-        tools_reminder = (
-            "## ⚠️ Use the vendored tools — don't reimplement them\n\n"
-            "Before implementing **any** Canvas operation, search "
-            "`canvas-toolbox/lib/tools/` first — use the tool if it exists, propose "
-            "one if it doesn't, and **never hand-write a Canvas API script**. The "
-            "toolkit was generalized *from* course scripts, so a local copy silently "
-            "misses every safety fix the vendored tool has gained (the "
-            "duplicate-comment, empty-comment, and stuck-workflow-state bugs all came "
-            "from custom scripts). Full rationale + the custom→vendored **migration "
-            "map**: `canvas-toolbox/lib/agents/knowledge/toolkit_reuse_knowledge.md`. "
-            "The `grade_guardian` hook (installed by `cb-init`) enforces this at the "
-            "harness."
-        )
-        run_line = "uv run python canvas-toolbox/lib/tools/course_audit.py --help"
+    `flat=False` (#705) gives a short section: a nested course folder's AGENTS.md
+    now carries the constitution itself (course_agents_md), so the long body below
+    is flat's only."""
+    if not flat:
+        # #705: a nested course folder's AGENTS.md now holds the constitution
+        # (course_agents_md), so its starter section is short: the quality loop,
+        # grading rules and tools reminder are already in the copy above it, and
+        # Codex reads only 32 KiB in all.
+        # #719: a folder with its own pyproject.toml gets no .venv link, and a bare
+        # `uv run` there uses the course's environment, so its commands say --project.
+        run = ("uv run --project canvas-toolbox python" if own_project else "uv run python")
+        why = ("`--project`, because this folder\nhas its own `pyproject.toml`" if own_project
+               else "setup links `.venv` here to the\ntoolkit's environment")
+        return f"""## This course folder
+
+The toolkit lives in `canvas-toolbox/`. Run its tools from this folder:
+`{run} canvas-toolbox/lib/tools/<tool>.py` ({why}). Skills are in `.claude/skills/`. To update the toolkit and the rules
+above: `{run} canvas-toolbox/lib/tools/cb_update.py --pull --apply`, only after
+the instructor says yes.
+
+## Course Context
+
+[Add course-specific context here as you work]
+
+**HERMES Learning:** This section grows as you work on the course: teaching approach,
+grading workflows, course-specific Canvas patterns, cohort notes.
+"""
+    pointer = (
+        "## ⚠️ Using canvas-toolbox — constitution + skills\n\n"
+        "This course uses **canvas-toolbox**, flattened into this repo from a "
+        "hidden pristine clone (`.canvas-toolbox/`). Its always-on rules — FERPA "
+        "discipline, the Canvas-write safety doctrine + the `grade_guardian` hook, "
+        "and behavioral principles — live above, in this same file's constitution "
+        "half. Mode-specific procedure lives in **operating-mode skills** under "
+        "`.claude/skills/`: `grading`, `course-build`, `audit`, `accommodations`, "
+        "`ferpa-deid`, `title-iv`, `voicing`, `improve`, `printing`, `planning-interview`. "
+        "Load the skill that "
+        "matches your task.\n\n"
+        "**Grading is HG-5 — the instructor decides.** AI grading is decision "
+        "support, not autonomy: grade → **show the feedback in chat** → "
+        "`grader_push.py --mark-reviewed --yes` → `--update --yes`. `--yes` is "
+        "honored (no terminal — never send faculty to a shell), but the "
+        "`grade_guardian` hook fires an in-chat **permission pop-up** at BOTH the "
+        "review and the grade update: the instructor clicks to approve — an agent cannot "
+        "skip it or self-attest. When a gate blocks you, get the human — never "
+        "stack `--force`/`--regrade` to route around it, and never hand-write a "
+        "Canvas write (the `grade_guardian` hook blocks that at create/edit/run)."
+    )
+    tools_reminder = (
+        "## ⚠️ Use the vendored tools — don't reimplement them\n\n"
+        "Before implementing **any** Canvas operation, search `lib/tools/` first — "
+        "use the tool if it exists, propose one if it doesn't, and **never "
+        "hand-write a Canvas API script**. The toolkit was generalized *from* "
+        "course scripts, so a local copy silently misses every safety fix the "
+        "vendored tool has gained (the duplicate-comment, empty-comment, and "
+        "stuck-workflow-state bugs all came from custom scripts). Full rationale + "
+        "the custom→vendored **migration map**: "
+        "`lib/agents/knowledge/toolkit_reuse_knowledge.md`. The `grade_guardian` "
+        "hook (installed by `cb-init`) enforces this at the harness."
+    )
+    run_line = "uv run python lib/tools/course_audit.py --help"
 
     return f"""{pointer}
 
@@ -375,7 +399,11 @@ def main() -> int:
         return 2
 
     merged = target.read_text(encoding="utf-8")
-    source = source_path.read_text(encoding="utf-8")
+    try:  # the course copy, without toolkit-only sections (#789)
+        source = course_constitution(source_path.read_text(encoding="utf-8"))
+    except ValueError as e:
+        print(f"🔴 merge_cleanup: {e}. Nothing was changed.", file=sys.stderr)
+        return 2
     backup = backup_path.read_text(encoding="utf-8") if backup_path.is_file() else None
 
     if backup is None:

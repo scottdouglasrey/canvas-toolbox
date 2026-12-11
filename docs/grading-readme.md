@@ -391,6 +391,10 @@ The two halves serve different audiences:
   the instructor's voice (per the voice file). Specific strength + coaching
   + habit-to-build. **Never feeds back data values** (concept + question
   instead, per the voice contract — fairness + safety).
+- **The comment ends at the next `#` or `##` heading** (#681). Use `###` for
+  sections inside it (`### What worked`); anything under a later `##`
+  heading, such as `## Grader notes`, is never sent. Headings inside a
+  fenced code block don't count. The preview names any section left out.
 
 The two are written together by the same grader pass so the comment is
 grounded in the evidence above it.
@@ -712,7 +716,7 @@ what to ask for if your assignment uses a format we haven't built yet.
 | `online_upload` `.zip` | Archive | ❌ Not built (extract + delegate per inner file) — ask if your assignment needs it |
 | `student_annotation` | Annotations on instructor-uploaded doc | ❌ Not built (Canvas DocViewer API) — ask if your assignment needs it |
 | `online_url` | Student submits a URL | ⚠ `grader_fetch.py` writes the URL to a file; no content fetch (arbitrary external URLs are FERPA-risky to cache locally) |
-| `online_text_entry` with a ChatGPT/Gemini share URL (AI Log) | ✅ `grader_follow_share_url.py` v1.1 — detects + Playwright-rendered fetch + extracts rendered conversation text. Validated against 5 real SP26 fixtures (8K–14K chars extracted per fixture). Auto-chained from `grader_fetch.py --follow-share-urls auto` (default). Supports `chatgpt.com/share/`, `gemini.google.com/share/` (+ legacy bard), and `share.google/aimode/`. **First-time setup per machine:** `uv run playwright install chromium` (~92 MB, one-time). **When bot-walled by Google:** see "When `grader_follow_share_url.py` is bot-walled" below. |
+| `online_text_entry` with a ChatGPT/Gemini share URL (AI Log) | ✅ `grader_follow_share_url.py` v1.1 — detects + Playwright-rendered fetch + extracts rendered conversation text. Validated against 5 real SP26 fixtures (8K–14K chars extracted per fixture). Auto-chained from `grader_fetch.py --follow-share-urls auto` (default). Supports `chatgpt.com/share/`, `gemini.google.com/share/` (+ legacy bard), and `share.google/aimode/`. **First use per computer:** it downloads its browser itself (~92 MB, once). **When bot-walled by Google:** see "When `grader_follow_share_url.py` is bot-walled" below. |
 | `external_tool` | LTI tool (Pearson, McGraw-Hill, etc.) | ⚠ Vendor handles grading; NWQ has the Classic-mirror pattern (`grader_quiz_mirror.py`). Other LTIs return scores only |
 | `on_paper` | Physical submission | n/a — operator grades in the gradebook UI |
 | `none` | No submission | n/a |

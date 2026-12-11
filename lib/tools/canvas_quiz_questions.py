@@ -58,6 +58,9 @@ Notes:
     - Classic quizzes only. NewQuiz questions use the separate `/api/quiz/v1`
       surface and are managed by the New Quiz sync workstream instead.
     - After pushing questions, Canvas recalculates points_possible on the quiz automatically.
+    - Formatted feedback: use "incorrect_comments_html" / "correct_comments_html" /
+      "neutral_comments_html" (and "answer_comments_html" per answer). The plain
+      variants render escaped, so HTML in them shows up as literal tags.
     - student_view mode is designed for NGAI peer/QC agent workflows (Feature 2)
 """
 
@@ -70,6 +73,7 @@ from pathlib import Path
 
 import requests
 
+from canvas_course_guard import enforce as guard_enforce
 from _update_flag import add_update_flag, note_old_flag  # --update / --push (#493)
 
 try:
@@ -104,7 +108,7 @@ def _load_file(path: str) -> dict:
 
 
 def _get_questions(course_id: str, quiz_id: int) -> list:
-    url = f"{CANVAS_BASE_URL}/api/v1/courses/{course_id}/quizzes/{quiz_id}/questions"
+    url: str | None = f"{CANVAS_BASE_URL}/api/v1/courses/{course_id}/quizzes/{quiz_id}/questions"
     results = []
     while url:
         r = requests.get(url, headers=_h(), params={"per_page": 50}, timeout=20)
@@ -157,6 +161,12 @@ def _filter_student_view(questions: list) -> list:
     return filtered
 
 
+_COMMENT_FIELDS = (
+    "correct_comments", "incorrect_comments", "neutral_comments",
+    "correct_comments_html", "incorrect_comments_html", "neutral_comments_html",
+)
+
+
 def _create_question(course_id: str, quiz_id: int, q: dict) -> dict:
     payload = {
         "question": {
@@ -168,20 +178,23 @@ def _create_question(course_id: str, quiz_id: int, q: dict) -> dict:
     }
     # Include answers for question types that use them
     if "answers" in q and q["question_type"] != "essay_question":
-        payload["question"]["answers"] = [
-            {
+        answers = []
+        for a in q["answers"]:
+            ans = {
                 "answer_text":   a.get("answer_text", ""),
                 "answer_weight": a.get("answer_weight", 0),
                 "answer_comments": a.get("answer_comments", ""),
             }
-            for a in q["answers"]
-        ]
-    if q.get("correct_comments"):
-        payload["question"]["correct_comments"] = q["correct_comments"]
-    if q.get("incorrect_comments"):
-        payload["question"]["incorrect_comments"] = q["incorrect_comments"]
-    if q.get("neutral_comments"):
-        payload["question"]["neutral_comments"] = q["neutral_comments"]
+            if a.get("answer_comments_html"):
+                ans["answer_comments_html"] = a["answer_comments_html"]
+            answers.append(ans)
+        payload["question"]["answers"] = answers
+    # Plain-text comments render ESCAPED in Canvas (tags show literally), so formatted
+    # feedback — bullets, italics, bold — must go in the *_html variant. Both may be
+    # sent; Canvas displays the _html one when present.
+    for field in _COMMENT_FIELDS:
+        if q.get(field):
+            payload["question"][field] = q[field]
 
     r = requests.post(
         f"{CANVAS_BASE_URL}/api/v1/courses/{course_id}/quizzes/{quiz_id}/questions",
@@ -251,7 +264,7 @@ def cmd_list(file_path: str, mode: str = "instructor_view", emit_json: bool = Fa
         print()
 
 
-def cmd_clear(file_path: str):
+def cmd_clear(file_path: str, allow_enrolled: bool = False):
     _check_env()
     data = _load_file(file_path)
     quiz_id = data.get("canvas_quiz_id")
@@ -259,6 +272,8 @@ def cmd_clear(file_path: str):
     if not quiz_id or not course_id:
         print("ERROR: canvas_quiz_id and course_id required in question file.")
         sys.exit(1)
+    guard_enforce(CANVAS_BASE_URL, _h(), course_id, mode="write",
+                  allow_override=allow_enrolled, label="quiz questions")
 
     existing = _get_questions(course_id, quiz_id)
     if not existing:
@@ -271,7 +286,7 @@ def cmd_clear(file_path: str):
     print("Done.")
 
 
-def cmd_push(file_path: str):
+def cmd_push(file_path: str, allow_enrolled: bool = False):
     _check_env()
     data = _load_file(file_path)
     quiz_id = data.get("canvas_quiz_id")
@@ -284,6 +299,8 @@ def cmd_push(file_path: str):
     if not questions:
         print("ERROR: No questions found in file.")
         sys.exit(1)
+    guard_enforce(CANVAS_BASE_URL, _h(), course_id, mode="write",
+                  allow_override=allow_enrolled, label="quiz questions")
 
     print(f"Sending {len(questions)} question(s) to quiz {quiz_id} in course {course_id}...\n")
 
@@ -337,6 +354,8 @@ Exit codes:
     add_update_flag(parser, metavar="FILE", help="Clear existing + create from file (idempotent)")
     parser.add_argument("--list",  metavar="FILE", help="List current questions in Canvas")
     add_write_flag(parser, "--clear", metavar="FILE", help="Delete all existing questions")
+    parser.add_argument("--allow-enrolled", action="store_true",
+                        help="Proceed even if the course has enrolled students")
     parser.add_argument("--mode", choices=["student_view", "instructor_view"],
                        default="instructor_view",
                        help="Access mode: student_view (no answers) or instructor_view (with answers). Default: instructor_view")
@@ -346,11 +365,11 @@ Exit codes:
     note_old_flag()
 
     if args.update:
-        cmd_push(args.update)
+        cmd_push(args.update, allow_enrolled=args.allow_enrolled)
     elif args.list:
         cmd_list(args.list, mode=args.mode, emit_json=args.emit_json)
     elif args.clear:
-        cmd_clear(args.clear)
+        cmd_clear(args.clear, allow_enrolled=args.allow_enrolled)
     else:
         parser.print_help()
 

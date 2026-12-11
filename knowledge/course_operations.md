@@ -2,7 +2,9 @@
 
 - If the toolbox shows that an update is available, tell the instructor in
   plain words. Wait for consent and apply it outside an active task. During
-  a pilot, the named-fix and exact-revision rules still apply.
+  a pilot, the named-fix and exact-revision rules still apply. If an update
+  lists a new tool that changes Canvas ("NEW — <package>"), tell the instructor
+  in plain words.
 - Learn a read-only permission one tool at a time. When asked by the toolbox,
   explain what remembering it does for the course and wait for the answer.
   Use the offered remember or decline action. Recommend a bulk permission

@@ -83,6 +83,7 @@ import requests
 from _update_flag import add_update_flag, note_old_flag  # --update / --push (#493)
 
 from _challenge_dir_guard import resolve_challenge_dir
+from _comment_block import block_under, heading_in_code_note, headings_in_code, unclosed_fence, unclosed_note  # one rule for where a block ends (#722)
 
 try:
     from __toolbox_version__ import __version__
@@ -95,10 +96,7 @@ try:
 except ImportError:
     pass
 
-try:
-    import canvas_course_guard as guard
-except ImportError:
-    guard = None
+import canvas_course_guard as guard
 
 # Reuse the existing write-path guards rather than reimplementing them
 # (issues #61 / #62 / #63 / #65).
@@ -129,23 +127,20 @@ _COMMENT_H2_RE = re.compile(
     r"^##\s+suggested\s+canvas\s+comment\s*(?:\([^)]*\))?\s*$",
     re.IGNORECASE,
 )
-_NEXT_H2_RE = re.compile(r"^##\s+", re.IGNORECASE)
+
+
+def _is_comment_h2(s: str) -> bool:
+    return bool(_COMMENT_H2_RE.match(s))
 
 
 def extract_comment_block(md_text: str) -> str:
-    """Pull the body of `## Suggested Canvas Comment` until the next H2
-    or EOF. Strips leading `> ` blockquote markers from each captured
-    line. Returns empty string if the block isn't found."""
-    lines = md_text.splitlines()
-    in_block = False
+    """Pull the body of `## Suggested Canvas Comment`, ended by the same rule as
+    the review document's comment block (#722, _comment_block): the next `#` or
+    `##` heading, never `###`, never a line inside a fenced code block. Strips
+    leading `> ` blockquote markers from each captured line. Returns empty
+    string if the block isn't found."""
     captured: list[str] = []
-    for ln in lines:
-        if not in_block:
-            if _COMMENT_H2_RE.match(ln.strip()):
-                in_block = True
-            continue
-        if _NEXT_H2_RE.match(ln):
-            break
+    for ln in block_under(md_text, _is_comment_h2).splitlines():
         # Strip leading blockquote marker
         stripped = ln
         if stripped.lstrip().startswith("> "):
@@ -154,12 +149,7 @@ def extract_comment_block(md_text: str) -> str:
         elif stripped.strip() == ">":
             stripped = ""
         captured.append(stripped)
-    # Trim leading/trailing blank lines
-    while captured and not captured[0].strip():
-        captured.pop(0)
-    while captured and not captured[-1].strip():
-        captured.pop()
-    return "\n".join(captured)
+    return "\n".join(captured).strip()
 
 
 def collect_plan(task_dir: Path) -> list[dict]:
@@ -175,6 +165,11 @@ def collect_plan(task_dir: Path) -> list[dict]:
         uid = int(m.group(1))
         text = p.read_text(encoding="utf-8", errors="replace")
         comment = extract_comment_block(text).strip()
+        swallowed = unclosed_fence(text, _is_comment_h2)
+        if swallowed:   # #727: the comment isn't sent; say why
+            print(f"  user_id={uid}: not sent: {unclosed_note(swallowed)}")
+        elif comment and (in_code := headings_in_code(text, _is_comment_h2)):
+            print(f"  user_id={uid}: {heading_in_code_note(in_code)}")  # #745
         rows.append({"uid": uid, "path": p, "comment": comment})
     return rows
 
@@ -197,7 +192,7 @@ def fetch_thread(base: str, cid: str, headers: dict, aid: int) -> dict[int, dict
         r = requests.get(
             f"{base}/api/v1/courses/{cid}/assignments/{aid}/submissions",
             headers=headers,
-            params={"per_page": 100, "page": page, "include[]": "submission_comments"},
+            params={"per_page": 100, "page": page, "include[]": "submission_comments"},  # type: ignore[arg-type]  # mixed int/str values
             timeout=_TIMEOUT,
         )
         r.raise_for_status()
@@ -406,12 +401,11 @@ def main() -> int:
         print("\nNothing to send to Canvas.")
         return 0
 
-    if guard is not None:
-        try:
-            guard.enforce(base, headers, cid, mode="write",
-                          allow_override=args.allow_enrolled, label="comment target course")
-        except SystemExit:
-            raise
+    try:
+        guard.enforce(base, headers, cid, mode="write",
+                      allow_override=args.allow_enrolled, label="comment target course")
+    except SystemExit:
+        raise
 
     # Gates (same vocabulary as grader_push).
     if locked_resubmit and not args.allow_locked_resubmit and not args.yes:

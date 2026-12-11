@@ -86,17 +86,25 @@ except ImportError:
     _global_problems = None
 
 SKILLS = ["grading", "course-build", "audit", "accommodations", "ferpa-deid",
-          "title-iv", "voicing", "improve"]
+          "title-iv", "voicing", "improve", "scheduled-peer-review", "printing",
+          "planning-interview",
+          # Admin fork skills
+          "reconcile-canvas", "project-setup", "quick-changes", "change-reports",
+          "course-comparison", "project-stages", "pilot-changes", "pilot-meeting",
+          "project-archive", "multi-course-changes", "token-renewal"]
+# #706: Claude Code (and Copilot, Cline) read .claude/skills; Codex, Copilot and
+# Antigravity read .agents/skills. The toolkit ships both (generate_adapters.py).
+SKILL_RUNTIMES = (".claude", ".agents")
 
 
 def plan_skill_symlinks(course_root: Path, toolkit_subdir: str,
-                        skills: list[str]) -> list[tuple[Path, str]]:
+                        skills: list[str], runtime: str = ".claude") -> list[tuple[Path, str]]:
     """(link_path, relative_target) for each skill — pure, testable."""
-    skills_root = course_root / ".claude" / "skills"
+    skills_root = course_root / runtime / "skills"
     out = []
     for s in skills:
         link = skills_root / s
-        target_abs = course_root / toolkit_subdir / ".claude" / "skills" / s
+        target_abs = course_root / toolkit_subdir / runtime / "skills" / s
         out.append((link, os.path.relpath(target_abs, skills_root)))
     return out
 
@@ -261,6 +269,7 @@ def ensure_gitignore(course_root: Path, skills: list[str], apply: bool) -> str:
     lines = existing.splitlines()
     wanted = [f".claude/skills/{s}" for s in skills]        # no trailing slash — see above
     legacy = {_BLANKET, *(f"{w}/" for w in wanted)}         # blanket, and 1.14.1's slashed
+    wanted += [f".agents/skills/{s}" for s in skills]       # #706: same links, other runtimes
     # The CLAUDE.md shim is ignored for the same reason: this tool re-creates it, and
     # on Windows it is a COPY of AGENTS.md — committing that would ship a duplicate
     # that drifts from the original. Slashless: it is a symlink, i.e. a file to git.
@@ -844,15 +853,34 @@ def main() -> int:
     print(f"  vendored toolkit: {toolkit_subdir}/ @ v{__version__}")
     print(f"  {'APPLYING' if args.apply else 'DRY RUN — pass --apply to write'}\n")
 
-    plan = plan_skill_symlinks(course_root, toolkit_subdir, SKILLS)
-    print("Skills → .claude/skills/ (so Claude Code activates them here):")
-    for name, status in install_skill_symlinks(plan, args.apply):
-        print(f"  {status:16} {name}")
+    for runtime in SKILL_RUNTIMES:
+        plan = plan_skill_symlinks(course_root, toolkit_subdir, SKILLS, runtime)
+        who = ("Claude Code, Copilot, Cline" if runtime == ".claude"
+               else "Codex, Copilot, Antigravity")
+        print(f"Skills → {runtime}/skills/ (so {who} find them here):")
+        for name, status in install_skill_symlinks(plan, args.apply):
+            print(f"  {status:16} {name}")
     gi_status = ensure_gitignore(course_root, SKILLS, args.apply)
     print(f"  gitignore (toolkit skills + CLAUDE.md shim, by name): {gi_status}")
     if gi_status in ("migrated", "would-migrate"):
         print("  ↳ replaced a blanket `.claude/skills/` ignore, which also hid the "
               "course's OWN skills from git (#271). Course-owned skills are now visible.")
+
+    if (course_root / "CLAUDE.md").is_file() and not (course_root / "AGENTS.md").is_file():
+        # A course that keeps its context in CLAUDE.md only: unchanged behaviour.
+        fname, status = refresh_pointer(course_root, args.apply)
+        print(f"Constitution+skills pointer in {fname}: {status}")
+    else:
+        # #705: the course folder's AGENTS.md holds the toolkit's rules, refreshed here.
+        import course_agents_md as cam
+        toolkit_dir = course_root / toolkit_subdir
+        status = cam.ensure_nested_agents_md(course_root, toolkit_dir, __version__, args.apply)
+        print(f"The course folder's AGENTS.md: {cam.describe(status)}")
+        warning = cam.size_warning(course_root)
+        if warning:
+            print(warning)
+        venv = cam.ensure_venv_link(course_root, toolkit_dir, args.apply)
+        print(f"Running tools from the course folder: {cam.describe_venv(venv)}")
 
     shim_link, shim_rel = plan_claude_shim(course_root)
     shim_status = install_claude_shim(shim_link, shim_rel, args.apply)
@@ -866,8 +894,6 @@ def main() -> int:
     elif shim_status == "missing-target":
         print("  ↳ no AGENTS.md at the course root, so there is nothing to point at.")
 
-    fname, status = refresh_pointer(course_root, args.apply)
-    print(f"\nConstitution+skills pointer in {fname}: {status}")
     print(f"GLOSSARY-MAP.md: {ensure_glossary_map(course_root, toolkit_subdir, args.apply)}")
 
     from _grading_area import (SELECTIVE_ASK, describe, ensure_grading_area,
@@ -887,6 +913,9 @@ def main() -> int:
               "Canvas writes / bypass gates. Now enforced at create/edit/run.")
     from allow_learning import describe_hooks, ensure_hooks  # #559
     print(describe_hooks(ensure_hooks(course_root, toolkit_subdir, args.apply)))
+    from allow_learning import describe_codex_asks, ensure_codex_asks  # #782
+    if line := describe_codex_asks(ensure_codex_asks(course_root, args.apply, toolkit_subdir)):
+        print(line)
     if ensure_allow_rules is None:
         print("recommended allow rules (.claude/settings.json): skipped"
               f"{' (nothing was added)' if args.allow_rules else ''}")
@@ -894,9 +923,10 @@ def main() -> int:
               f"with `uv run --project {toolkit_subdir} python {toolkit_subdir}/lib/tools/"
               "cb_update.py`.")
     else:
+        from allow_learning import run_prefix  # #736: --project where the folder needs it
         rules_status, rules_n = ensure_allow_rules(
             course_root, course_root / toolkit_subdir,
-            f"uv run python {toolkit_subdir}/lib/tools/", args.apply, args.allow_rules)
+            run_prefix(course_root, toolkit_subdir), args.apply, args.allow_rules)
         from _allow_rules import status_label
         print(f"recommended allow rules (.claude/settings.json): {status_label(rules_status)}")
         for line in explain_allow_rules(rules_status, rules_n, "--allow-rules"):
@@ -965,8 +995,10 @@ def main() -> int:
                   "at generation; the entry")
             print("         keeps showing a hint afterwards, so a saved copy can be "
                   "unusable and still look healthy.")
-            print(f"      The token itself is fine to re-paste into {_GLOBAL_CONFIG} — "
-                  f"one edit covers every course.")
+            print("      To put a new one in: tell the instructor a token popup is about to "
+                  "open, then run cb_enter_token.py --popup. They paste the token in it;")
+            print("      it is checked with Canvas and saved for every course. Never ask "
+                  "for it in chat.")
         elif status == "unreachable":
             print("    ↳ couldn't reach Canvas (offline?). This is NOT a token "
                   "problem — nothing else here needs Canvas.")

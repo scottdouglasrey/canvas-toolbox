@@ -48,8 +48,10 @@ playbook (tools, gates, order of operations) so you don't operate from half-memo
 | **`accommodations`** | Per-student interventions | time extensions, late grace, SAS letters, overrides, exemptions, submit-on-behalf |
 | **`ferpa-deid`** | De-id/re-id machinery | `build_deid_master`, de-identify artifacts, re-identify by key, name-leak check |
 | **`title-iv`** | Federal engagement / withdrawal compliance | `course_engagement_audit` (UW/UF/R2T4), Title IV snapshot |
-| **`voicing`** | Writing student-facing text in the instructor's voice | load the course's voicing profile for grading comments / notes — never invent a voice |
-| **`improve`** | Logging & tracking course improvements | the `IMPROVEMENTS.md` kanban — audit findings + user notes as cards, Backlog → Ready → In Progress → In Review → Done |
+| **`voicing`** | Student-facing text in the instructor's voice | the course's voicing profile for comments and notes; never invent a voice |
+| **`printing`** | Printing student work for manual review | `grader_print`: Word → PDF → printer; you never read the files |
+| **`improve`** | Tracking course improvements | `IMPROVEMENTS.md`: findings and notes as cards, Backlog → Done |
+| **`planning-interview`** | Asking before changing the course | after an audit or for an AI workflow: questions with a recommendation each |
 
 Meta/lifecycle tools (`cb_init` setup, `cb_report_bug`, `vote_feature`) are governed
 here in the constitution, not a skill.
@@ -157,11 +159,13 @@ criterion, a grade band, or a standing.** No exception, no tier, no turn scope.
 facilitation draft?" to "is there an evaluation next to this name?" The second is a
 condition you can check; the first is an inference about intent. Keep checking.
 
+<!-- canvas-toolbox:toolkit-only (the story behind the rules above; course copies keep the rules, not the story) -->
 *Three real incidents. 2026-07-01 and 2026-07-02: an agent read/`head`-ed
 `.deid_master.csv` and surfaced a name — the READ failure, now also blocked by
 `grade_guardian`. 2026-07-28: an agent read names out of a legitimately-readable
 working file and printed them next to grades — the OUTPUT failure, which no read
 rule can catch. Both directions are covered above.*
+<!-- /canvas-toolbox:toolkit-only -->
 
 ---
 
@@ -184,11 +188,18 @@ wrong grade scales in the field were **all** hand-written scripts bypassing the 
 
 Before implementing *any* Canvas operation: **search `lib/tools/` first**; if a tool
 exists, use it; if none does, propose one and ask — don't improvise a write.
+**Course data goes through a tool too** (#782), never an improvised `python -c` or heredoc:
+nothing checks one, and Codex asks for each. No tool fits? Propose one (`cb_report_bug.py`).
 
-**Every run that changes Canvas asks the instructor** (since 2.20.0, #413): in Claude
+**Every run that changes Canvas asks the instructor** (#413): in Claude
 Code, `grade_guardian` turns each run of a Canvas-writing tool with its write flag
 (`--apply`, `--update`, …) into a permission prompt only they can click. Tell them
-what the run will change before you start it.
+what the run will change before you start it. In Codex, ask rules make every such run ask,
+even after an "always approve" (#782); tell them first there too.
+**Automatic mode** (#783): only on the instructor's request, run `automatic_mode.py --on`
+(its prompt is their yes). Then a change they said yes to in chat runs without the click,
+**one per message**; AI-drafted grades and comments, changes outside Canvas and a second
+change still ask (Codex blocks it). If a tool says it's on, tell them once; "turn off automatic mode" → `--off`.
 **In any other AI tool** (no permission prompt), ask in chat instead: say in plain
 words what will change, then wait for a plain yes ("yes", "go", "approve", or any
 clear yes) before you run it with the write flag yourself. Never ask the instructor
@@ -296,7 +307,8 @@ prose fabricates (a field script emitted *"you requested an A"* to students who 
 a C). Structured data (code, notebooks, CSVs, the gradebook) may be parsed; a letter,
 self-assessment, or reflection is comprehension data — read it, or abstain from the claim.
 
-**Always run via `uv run`** (`uv run pytest lib/tests -q`, `uv run python lib/tools/…`).
+**Always run via `uv run`** (`uv run pytest lib/tests -q`, `uv run python lib/tools/…`;
+in a new clone or worktree, `uv sync --group dev` first for pytest and ruff).
 Dependencies (`markdownify`, etc.) live in the uv venv; system `python3`/`pytest`
 reports false failures from missing modules.
 
@@ -381,8 +393,8 @@ the `course-build` skill.
   token popup is about to open and to paste their Canvas token (Account → Settings →
   New Access Token) into it. Then run
   `uv run python lib/tools/cb_enter_token.py --popup --base-url <their Canvas address>`
-  in the background or with an 11-minute timeout (the popup waits up to 10 minutes).
-  The script checks the token with Canvas and saves it to the token file. You never see it.
+  in the background or with an 11-minute timeout (the popup waits 10). It checks the
+  token with Canvas and saves it; you never see it. Same if a tool says Canvas refused it (#803).
   No popup on that computer: `--open` opens the token file for them to paste into,
   then `--check`. A course's `.env` holds only that course's settings, and you can
   read it. If a token is pasted in chat anyway, tell them to revoke it and make a new one.
@@ -392,6 +404,9 @@ the `course-build` skill.
   `--overwrite <file>` replaces Canvas's version only on the instructor's say-so for
   that file. When a course is finished, recommend updating the Master course from it
   so Canvas holds a preserved second copy.
+- **Course changes waiting** (#805): at a natural break in the work, run
+  `update_reminder.py --check` (at session start, `--session-start`); if it prints a
+  question, ask it and follow its note for the answer. Never update Canvas without the yes.
 - **After a connection drop, never blindly re-run a write.** Read back state (match
   by title) to learn what already landed, resume only what didn't, retry a bounded
   number of times, then stop and report done / not done / unsure.
@@ -428,6 +443,7 @@ Gembutsu), then add an automated guard so it can't recur (Poka-yoke).
 
 ---
 
+<!-- canvas-toolbox:toolkit-only (for changing the toolkit; a course folder's copy leaves this out) -->
 ## Git & versioning
 
 Trunk-based: branch off `main`, PR, squash-merge, delete branch, sync local `main`.
@@ -485,27 +501,37 @@ canvas-toolbox/
 ├── docs/, examples/, README.md, CHANGELOG.md
 ```
 
-**Consumer usage (v2.0+, flat layout — current default):** `cb_init.py`/`cb_flatten.py`
-bootstrap a course repo directly at its own root — no visible `canvas-toolbox/`
-subdirectory. A hidden pristine clone (`.canvas-toolbox/`, gitignored) is the update
-source; `cb_flatten.py` copies the distribution manifest's allowlist into the course
-root and merges AGENTS.md (constitution + the course's own HERMES learning, joined by
-sentinel markers — see `merge_cleanup.py`). Run tools from the course root:
-`uv run python lib/tools/<script>`. Update: `uv run python lib/tools/cb_update.py --pull --apply`.
+**Nested layout (the default for a new course folder since 2.27, #690):** the course
+folder clones `canvas-toolbox` into its own root (gitignored) as a visible subfolder and
+runs `cb_init.py` from there (README Step 3). The course folder's AGENTS.md holds a copy
+of this constitution (toolkit-only sections left out), then the course's own section, so
+any AI tool opened there loads the rules (`course_agents_md.py`). Skills are linked into
+`.claude/skills/` and `.agents/skills/`. Run tools via
+`uv run python canvas-toolbox/lib/tools/<script>`. Update:
+`uv run python canvas-toolbox/lib/tools/cb_update.py --pull --apply`. A course folder
+with its own `pyproject.toml` needs `uv run --project canvas-toolbox python
+canvas-toolbox/lib/tools/<script>` (a bare `uv run` uses the course's environment);
+the course copy of the rules says so in such a folder (#719).
 
-**Legacy nested layout (v1.6–v1.22, still supported):** a course repo clones
-`canvas-toolbox` into its own root (gitignored) as a visible subdirectory, runs
-`cb_init.py` from there, and runs tools via
-`uv run python canvas-toolbox/lib/tools/<script>`. Update: `cd canvas-toolbox && git pull`.
-`migrate_nested_to_flat.py` converts an existing nested install to flat.
-[`docs/UPGRADING.md`](docs/UPGRADING.md) predates the flat layout — it currently
-only covers nested-layout version bumps.
+**Flat layout (documented as the default from 2.0 to 2.26, still supported):** the toolkit's files live
+directly in the course root, copied by `cb_flatten.py` from a hidden pristine clone
+(`.canvas-toolbox/`, gitignored) using the distribution manifest's allowlist. AGENTS.md is
+merged (constitution + the course's own section, joined by sentinel markers — see
+`merge_cleanup.py`). Run tools from the course root: `uv run python lib/tools/<script>`.
+Update: `uv run python lib/tools/cb_update.py --pull --apply` (it hands off to
+`cb_flatten.py`). README Step 3 never set it up; it came from `cb_flatten.py` or
+`migrate_nested_to_flat.py`.
+
+**Layout moves** are optional and preview first: `migrate_flat_to_nested.py` moves a flat
+course folder to nested (#707); `migrate_nested_to_flat.py` goes the other way.
+[`docs/UPGRADING.md`](docs/UPGRADING.md) covers updating in both layouts.
 
 Full setup/command reference: [`README.md`](README.md). Agent-layer taxonomy:
 [`lib/agents/AGENT_LAYERS.md`](lib/agents/AGENT_LAYERS.md).
 
 ---
 
+<!-- /canvas-toolbox:toolkit-only -->
 ## Handoff recognition
 
 This repo participates in the cross-repo `handoff` convention (canonical:
@@ -529,7 +555,8 @@ not prose. Essentials:
 
 **Updates:** tools check the toolkit's remote once a day. If stderr says an update is
 available, tell the instructor in plain language and ask whether to update now; only on
-a yes, run the command it names. Never update silently, and never mid-task.
+a yes, run the command it names. Never update silently, and never mid-task. If an update
+lists a new tool that changes Canvas ("NEW — <package>"), tell the instructor in plain words.
 **Allow rules are learned one tool at a time** (#559): a tool that never changes Canvas
 asks the first times; after a few allows you're told to ask the instructor once whether
 this course should remember it. Ask in plain words about what it does for their course;
@@ -554,6 +581,7 @@ the user supplied wrong inputs.
 gate goes to [`SECURITY.md`](.github/SECURITY.md) (private email), never the public
 `cb_report_bug.py`.
 
+<!-- canvas-toolbox:toolkit-only (for changing the toolkit; a course folder's copy leaves this out) -->
 **Maintainer-only:** AGENTS.md is public. Secrets/runbooks → `docs/dev/` (gitignored).
 Dev tools (gitignored) → add to `.gitignore` on creation.
 
@@ -561,15 +589,21 @@ Dev tools (gitignored) → add to `.gitignore` on creation.
 
 **Changing the toolkit itself** (maintainers, in the toolkit repo): follow the AI coding
 loop, [`knowledge/ai-coding-loop.md`](knowledge/ai-coding-loop.md); the skills' setup is in
-`.github/CONTRIBUTING.md` → Agent skills.
+`.github/CONTRIBUTING.md` → Agent skills. **A grill ends in a spec issue and ticket issues
+before any build**: the spec records the decisions, and each ticket is one small PR.
 
 ---
 
 ## Active Context
 
-_Last updated: 2026-11-29._ Latest few releases only; full history in
+_Last updated: 2026-12-06._ Latest few releases only; full history in
 [`CHANGELOG.md`](CHANGELOG.md).
 
+- **v2.27.x — nested is the default layout (2026-12-05/06, #690, #704–#708):**
+  a nested course folder's AGENTS.md holds the course copy of the constitution, so any
+  AI tool opened there loads the rules; skills are linked for every AI tool; nested
+  folders hear about updates; `migrate_flat_to_nested.py` moves a flat folder to nested.
+  Flat folders keep working. See Repo structure & consumer model above.
 - **v2.20.0 — updates tell, don't gate (2026-11-29, #413):** an update that adds a
   Canvas-writing tool lists it ("NEW — <package>") for you to tell the instructor in
   plain words; it no longer waits for approval (`--approve` still runs, unneeded).
@@ -602,8 +636,7 @@ _Last updated: 2026-11-29._ Latest few releases only; full history in
   inside it. v2.1–v2.10 (grader_correct, TA reviewers, post-policy holds and more):
   see `CHANGELOG.md`.
 - **v2.0.0 — runtime-neutral agent packaging (2026-09-22, #317):** the flat layout
-  above, replacing the nested `canvas-toolbox/` subdirectory as the default consumer
-  model. Distribution manifest, schema-validated agent packages, and a
+  above, the default consumer model until 2.27. Distribution manifest, schema-validated agent packages, and a
   capability notice (since 2.20.0, #413: an update that adds a Canvas-writing tool
   lists what's new for you to tell the instructor in plain words; it no longer waits
   for approval; in Claude Code every run that changes Canvas asks the instructor
@@ -620,18 +653,21 @@ _Last updated: 2026-11-29._ Latest few releases only; full history in
 - **v1.6 course-centric architecture (v1.6.0, 2026-07-07):** course files live at
   course root, not inside canvas-toolbox/; `cb_init` auto-detects context.
 
+<!-- /canvas-toolbox:toolkit-only -->
 ---
 
 ## Domain terms
 
 The project's words, one meaning each: [`knowledge/glossary.md`](knowledge/glossary.md).
-How the course terms map to settings and folders:
+One course folder holds them all, told apart by `.env` IDs:
 
-| Term | Setting | Folder |
+| Term | Setting | Local copy |
 |---|---|---|
-| **Master** | `MASTER_COURSE_ID` | `master/` |
-| **Blueprint** | `BLUEPRINT_COURSE_ID` | `blueprint/` |
-| **Course Section** (S1, S2…) | `S1_COURSE_ID`… | `s1/`, `s2/` |
+| **Master** | `MASTER_COURSE_ID` | `course/` + `course_src/` |
+| **Blueprint** | `BLUEPRINT_COURSE_ID` | `blueprint_course/` |
+| **Course Section** (S1, S2…) | `S1_COURSE_ID`… | none |
+
+`sync_context.sh` keeps each in a subfolder (`master/`, `s1/`…).
 
 ---
 
@@ -645,5 +681,7 @@ How the course terms map to settings and folders:
 - **Instructional-design frameworks:** [`lib/agents/knowledge/README.md`](lib/agents/knowledge/README.md).
 - **Tool catalog:** [`lib/tools/README.md`](lib/tools/README.md).
 - **Toolkit reuse doctrine:** [`lib/agents/knowledge/toolkit_reuse_knowledge.md`](lib/agents/knowledge/toolkit_reuse_knowledge.md).
+<!-- canvas-toolbox:toolkit-only (for changing the toolkit; a course folder's copy leaves this out) -->
 - **Changing the toolkit with an AI agent:** [`knowledge/ai-coding-loop.md`](knowledge/ai-coding-loop.md)
   (grill → spec → tickets → test-first → review by merge danger → retro).
+<!-- /canvas-toolbox:toolkit-only -->

@@ -36,3 +36,13 @@ including quiz questions, files and their contents, external tools, other
 course settings, and differentiated due dates. If a Canvas read fails, stop
 and report the affected course. On 401 follow
 [token renewal](../token-renewal/SKILL.md).
+
+<!-- canvas-toolbox:tools (generated from agent-packages/*/manifest.yaml by package_catalog.py: edit the manifests, not this table) -->
+## Tools for this kind of work
+
+What each tool does for the course, how it changes Canvas (from the course folder, directly, or in another course), and whether it asks the instructor first every time (a tool that changes Canvas asks before each change).
+
+| Tool | What it does | How it changes Canvas | Asks first, every time |
+|---|---|---|---|
+| `course_compare.py` | Compares a Master course with its semester Blueprint, or a Blueprint with its attached sections. | doesn't | no |
+<!-- /canvas-toolbox:tools -->

@@ -27,13 +27,15 @@ WHAT IT DOES — 14 idempotent steps
   3. Write a .env stub at course root with required fields; STOP here on
      first run so operator can fill in CANVAS_API_TOKEN / CANVAS_BASE_URL /
      CANVAS_COURSE_ID manually
-  4. `uv sync --group dev` from canvas-toolbox repo root (pulls all deps +
-     dev group: pytest, ruff, pre-commit)
-  5. Install Rust (optional in v1.5.x; opt-in via --with-rust; will become
-     required in v2.x; provides 10-100x speedup for large courses)
+  4. `uv sync` from canvas-toolbox repo root; maintainer mode adds
+     `--group dev` (pytest, ruff, pre-commit), instructors don't need it (#692)
+  5. Rust speed-up (optional; opt-in via --with-rust; 10-100x faster on very
+     large courses)
   6. `uv run playwright install chromium` (~92 MB; used by
-     grader_follow_share_url for ChatGPT/Gemini share URLs)
-  7. `uv run pre-commit install` (ruff + actionlint on every commit)
+     grader_follow_share_url for ChatGPT/Gemini share URLs). Maintainer only:
+     for an instructor it downloads the first time a task needs it (#692)
+  7. `uv run pre-commit install` (ruff + actionlint on every commit).
+     Maintainer only (#692)
   8. Canvas API smoke test — `GET /api/v1/users/self` (read-only; confirms
      token works + reports authenticated user's name)
   9. Surface AGENTS.md + bug-intake one-liner
@@ -52,13 +54,17 @@ step.
 SMART PROMPTS (decision G)
   When a step has work to do, cb-init prompts y/n. When it doesn't
   (already-installed / already-done), it silently skips. Use `--yes`
-  to accept all prompts (CI / Codespaces / scripted runs).
+  to accept all prompts (CI / Codespaces / scripted runs). With no one
+  at the keyboard (an agent's shell), it stops at the first prompt and
+  tells the agent to get the instructor's yes, then re-run with --yes (#688).
 
 MAINTAINER vs ADOPTER (decision A)
   Default mode is `adopter` (the dominant case). Pass `--mode maintainer`
   to suppress adopter-facing hints (e.g., the `cb-report-bug` reminder).
-  Auto-detection from `git remote get-url origin` surfaces a suggestion
-  but doesn't override the default; the flag is the explicit toggle.
+  Auto-detected when no flag is given: adopter whenever a course folder
+  surrounds the toolkit clone (course files there, or nothing but the clone);
+  otherwise maintainer iff the toolkit's own origin is
+  chaz-clark/canvas-toolbox (#689).
 
 WHERE THE .env LANDS (v1.6+)
   Automatic detection:
@@ -88,15 +94,16 @@ USAGE
 
 EXIT CODES
   0  setup complete (every step that needed to run, ran successfully)
-  1  setup stopped (user declined a step, or a step failed); message
-     above will name the issue. Re-run to continue.
+  1  setup stopped (user declined a step, a step failed, or a step asked
+     with no one to answer); message above will name the issue. Re-run
+     to continue.
 """
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import platform
+import shlex
 import shutil
 import subprocess
 import sys
@@ -132,21 +139,7 @@ try:
     # sourced in grade_guardian.py so the wiring never drifts from the hook.
     from grade_guardian import ensure_hook as _ensure_guardian_hook
 except ImportError:
-    _ensure_guardian_hook = None
-
-try:
-    # ONE canonical course-half body (Quality Discipline + grading pointer +
-    # vendored-tools reminder + HERMES stub) — shared with cb_flatten.py's flat
-    # "fresh" AGENTS.md path so nested and flat installs can never drift into
-    # two different first-course-section experiences (#317 follow-up).
-    from merge_cleanup import default_course_content
-except ImportError:
-    default_course_content = None
-
-# (The HG-5 grading-protocol pointer used to be imported here directly for
-# step_12's stub; that now goes through merge_cleanup.default_course_content(),
-# which imports it itself — #317 follow-up.)
-
+    _ensure_guardian_hook = None  # type: ignore[assignment]
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -156,6 +149,7 @@ except ImportError:
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 TARGET_PYTHON = "3.14"
 UV_INSTALL_URL = "https://astral.sh/uv/install.sh"
+UV_INSTALL_URL_WINDOWS = "https://astral.sh/uv/install.ps1"
 
 
 # ---------------------------------------------------------------------------
@@ -231,6 +225,34 @@ def detect_mode_from_remote(remote_url: str) -> str:
     return "maintainer" if "chaz-clark/canvas-toolbox" in remote_url else "adopter"
 
 
+COURSE_MARKERS = (".env", "course", "course_src", "grading", "AGENTS.md")
+
+
+def course_folder_around(repo_root: Path) -> bool:
+    """#689: is the folder holding the toolkit clone a course folder? Yes if
+    setup has been there (course files), or if the clone is the only visible
+    thing in it (a fresh install, as the README says). A home or projects
+    folder holds other things, so a development clone there isn't a course."""
+    parent = repo_root.parent
+    if any((parent / m).exists() for m in COURSE_MARKERS):
+        return True
+    try:
+        others = [e for e in parent.iterdir()
+                  if e.name != repo_root.name and not e.name.startswith(".")]
+    except OSError:
+        return False
+    return not others
+
+
+def detect_mode(remote_url: str, repo_root: Path, course_around: bool) -> str:
+    """#689: never maintainer with a course folder around the toolkit, however
+    setup was started; otherwise maintainer iff the toolkit's origin is the
+    toolkit's own repo."""
+    if course_around:
+        return "adopter"
+    return detect_mode_from_remote(remote_url)
+
+
 def env_stub_content(template: Path | None = None) -> str:
     """Return the .env stub written when no .env exists.
 
@@ -295,17 +317,32 @@ def stub_is_filled(env_text: str) -> bool:
 # narrow so the pure helpers above carry the test surface)
 # ---------------------------------------------------------------------------
 
-def get_git_remote_origin() -> str:
-    """Return the URL of the 'origin' remote, or '' if not a git repo /
-    no origin / git is missing."""
+def get_git_remote_origin(repo: Path | None = None) -> str:
+    """Return the URL of the 'origin' remote of `repo` (default: the cwd), or
+    '' if not a git repo / no origin / git is missing."""
     try:
         r = subprocess.run(
-            ["git", "remote", "get-url", "origin"],
+            ["git", *(["-C", str(repo)] if repo else []), "remote", "get-url", "origin"],
             capture_output=True, text=True, timeout=5,
         )
         return r.stdout.strip() if r.returncode == 0 else ""
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return ""
+
+
+def uv_install_command(system: str | None = None) -> list[str]:
+    """Astral's official uv installer for this computer (#687: Windows too)."""
+    if (system or platform.system()) == "Windows":
+        return ["powershell", "-NoProfile", "-ExecutionPolicy", "ByPass", "-Command",
+                f"irm {UV_INSTALL_URL_WINDOWS} | iex"]
+    return ["sh", "-c", f"curl -LsSf {UV_INSTALL_URL} | sh"]
+
+
+def uv_install_command_line(system: str | None = None) -> str:
+    """The installer as one line a shell runs as-is (quoting kept)."""
+    system = system or platform.system()
+    cmd = uv_install_command(system)
+    return subprocess.list2cmdline(cmd) if system == "Windows" else shlex.join(cmd)
 
 
 def is_uv_installed() -> bool:
@@ -395,10 +432,19 @@ def smoke_test_canvas(token: str, base_url: str) -> tuple[bool, str]:
 # Prompting
 # ---------------------------------------------------------------------------
 
+class NoOneToAnswer(Exception):
+    """A yes/no question with no one at the keyboard to answer it (#688)."""
+
+
 def prompt_y_n(prompt: str, default_yes: bool = True, auto_yes: bool = False) -> bool:
     if auto_yes:
         print(f"{prompt} [auto-yes]")
         return True
+    if not sys.stdin.isatty():
+        # #688: an agent's terminal has no one to answer; input() would read
+        # nothing and every step would say Skipped. Stop and say what to do.
+        print(prompt)
+        raise NoOneToAnswer(prompt)
     suffix = "[Y/n]" if default_yes else "[y/N]"
     try:
         answer = input(f"{prompt} {suffix} ").strip().lower()
@@ -406,6 +452,19 @@ def prompt_y_n(prompt: str, default_yes: bool = True, auto_yes: bool = False) ->
         print()
         return False
     return default_yes if not answer else answer in ("y", "yes")
+
+
+def print_needs_a_yes() -> None:
+    """#688: what the agent does when setup has a question no one can answer.
+    It points at --check rather than listing steps, so what the instructor
+    hears is what this computer still needs, and the list can't drift."""
+    print("    NEXT STEP — FOR THE AGENT, NOT THE INSTRUCTOR:")
+    print("      Setup asks before some of its steps, and no one can answer here.")
+    print("      1. Run setup again with --check: it lists what it would set up on this")
+    print("         computer, and changes nothing.")
+    print("      2. Tell the instructor those in plain words (for example: a browser it uses")
+    print("         for shared AI chat links, ~92 MB; this course's settings file).")
+    print("      3. On their yes, run setup again with --yes.")
 
 
 def run_subprocess(args: list[str], *, cwd: Path | None = None, timeout: int = 120) -> bool:
@@ -429,19 +488,17 @@ def step_1_install_uv(*, auto_yes: bool, check_only: bool) -> bool:
     if check_only:
         print("Step 1/14: would install uv via Astral's official installer.")
         return False
-    if platform.system() == "Windows":
-        print("Step 1/14: uv not on PATH. On Windows, install manually:")
-        print("           irm https://astral.sh/uv/install.ps1 | iex")
-        print("         Then re-run cb-init.")
-        return False
     if not prompt_y_n(
-        "Step 1/14: uv not on PATH. Install via Astral's official installer (curl-pipe)?",
+        "Step 1/14: uv not on PATH. Install via Astral's official installer?",
         auto_yes=auto_yes,
     ):
         print("  ⚠ Skipped. cb-init can't proceed without uv.")
         return False
     print("  Installing uv...")
-    if not run_subprocess(["sh", "-c", f"curl -LsSf {UV_INSTALL_URL} | sh"], timeout=120):
+    if not run_subprocess(uv_install_command(), timeout=120):
+        # #687: addressed to the agent, who runs it; never hand the instructor a command.
+        print("    AGENT: the installer didn't finish. Run it yourself: "
+              + uv_install_command_line() + " — then re-run cb-init.")
         return False
     if not is_uv_installed():
         # The installer adds uv to PATH via shell-rc; this process doesn't pick it up.
@@ -475,28 +532,30 @@ def step_2_install_python(*, auto_yes: bool, check_only: bool) -> bool:
     return True
 
 
-def credentials_already_resolve() -> tuple[bool, str]:
+def credentials_already_resolve(course_root: Path) -> tuple[bool, str]:
     """(resolved, where) — do CANVAS_API_TOKEN + CANVAS_BASE_URL resolve from
-    ANY sanctioned source: environment, a repo .env, or `~/.canvas/config`?
+    ANY sanctioned source: environment, THIS course's .env, or `~/.canvas/config`?
 
     #288 added the global file so a token is rotated in ONE place across N
     course repos. cb_init never consulted it, so setting up a SECOND course
     halted and demanded a token the machine already had. Checking first is the
-    difference between a stop and a no-op."""
-    try:
-        from _env_loader import load_env, token_source
-    except ImportError:
-        return False, ""
-    try:
-        load_env()
-    except Exception:
-        return False, ""
-    if os.environ.get("CANVAS_API_TOKEN") and os.environ.get("CANVAS_BASE_URL"):
-        return True, token_source()
-    return False, ""
+    difference between a stop and a no-op.
+
+    Anchored on course_root, not the cwd (#685 review): load_env() walks up from
+    the cwd, so a run from another folder answered with THAT folder's .env.
+    cb_flatten's resolver already does the course-anchored per-key merge; it
+    imports cb_init, hence the import here rather than at the top."""
+    from cb_flatten import credentials_resolve
+    return credentials_resolve(course_root)
 
 
-def _print_credential_next_step() -> None:
+def _resolved_credentials(course_root: Path) -> dict[str, str]:
+    """The token and address setup will use, from the same merge as above."""
+    from cb_flatten import _resolve_credentials
+    return _resolve_credentials(course_root)[0]
+
+
+def _print_credential_next_step(course_root: Path) -> None:
     """Tell the AGENT what to do — not a human at a terminal.
 
     AGENTS.md: "Audience = non-technical faculty. Complete actions for them;
@@ -509,17 +568,49 @@ def _print_credential_next_step() -> None:
     print("    NEXT STEP — FOR THE AGENT, NOT THE INSTRUCTOR:")
     print("      1. Ask the instructor for their Canvas address (e.g.")
     print("         https://school.instructure.com). It isn't secret.")
-    print("      2. Tell them a token popup is about to open, then run")
+    n = 2
+    if not course_id_known(course_root):  # #686: ask only when it isn't set
+        _print_course_id_ask(indent="      ", number=str(n))
+        n += 1
+    print(f"      {n}. Tell them a token popup is about to open, then run")
     print("         cb_enter_token.py --popup --base-url <that address> in the background or")
     print("         with an 11-minute timeout. They paste their Canvas token (Canvas →")
     print("         Account → Settings → New Access Token) into it and click Save.")
     print("         The script checks it with Canvas and saves it to the token file")
     print(f"         ({Path.home() / '.canvas' / 'config'}, owner-only, which you never read).")
     print("         No popup on this computer: cb_enter_token.py --open, then --check.")
-    print("      3. Re-run cb-init yourself.")
+    print(f"      {n + 1}. Re-run cb-init yourself (keep --yes if the instructor already said yes).")
     print("    NEVER ask for the token itself: it goes in that file, not in chat (#462).")
     print("    If one is pasted in chat anyway, tell them to revoke it in Canvas and")
     print("    make a new one. A course's .env holds only that course's settings.")
+
+
+def _print_course_id_ask(indent: str = "    ", number: str = "") -> None:
+    """#686: setup needs the course this folder is for; ask for it in plain words."""
+    lead = f"{number}. " if number else ""
+    pad = " " * len(lead)
+    print(f"{indent}{lead}Ask which Canvas course this folder is for: their course's link")
+    print(f"{indent}{pad}(e.g. https://school.instructure.com/courses/12345). Write the number")
+    print(f"{indent}{pad}after /courses/ to this folder's .env as CANVAS_COURSE_ID=<number>.")
+
+
+def read_env_file(env_path: Path) -> dict[str, str]:
+    """KEY=value pairs from a .env (comments and blank lines skipped, quotes stripped)."""
+    out: dict[str, str] = {}
+    if not env_path.is_file():
+        return out
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        out[k.strip()] = v.strip().strip('"').strip("'")
+    return out
+
+
+def course_id_known(course_root: Path) -> bool:
+    """#686: does this folder's own .env say which course it's for?"""
+    return bool(read_env_file(course_root / ".env").get("CANVAS_COURSE_ID"))
 
 
 def env_is_git_ignored(env_path: Path) -> bool | None:
@@ -547,14 +638,16 @@ def ensure_env_ignored(env_path: Path) -> str:
     return "added"
 
 
-def step_3_env_stub(*, course_root: Path, auto_yes: bool, check_only: bool) -> bool:
+def step_3_env_stub(*, course_root: Path, auto_yes: bool, check_only: bool,
+                    mode: str = "adopter") -> bool:
     env_path = course_root / ".env"
     old_env_path = REPO_ROOT / ".env"  # v1.5 location
 
     # #288: the token may already resolve globally — don't stop a setup to ask
-    # for something the machine already has.
-    resolved, where = credentials_already_resolve()
-    if resolved and not env_path.exists():
+    # for something the machine already has. A course folder still needs its
+    # own .env for the course's settings (#693), so only maintainer mode stops here.
+    resolved, where = credentials_already_resolve(course_root)
+    if resolved and not env_path.exists() and mode == "maintainer":
         print(f"Step 3/14: ✓ credentials already resolve from {where} — no .env needed.")
         return True
 
@@ -577,8 +670,11 @@ def step_3_env_stub(*, course_root: Path, auto_yes: bool, check_only: bool) -> b
             if stub_is_filled(env_path.read_text(encoding="utf-8")):
                 print("    .env is filled — continuing setup.")
                 return True
+            if resolved:  # #693: the token is already in the token file
+                print(f"    credentials resolve from {where}; continuing setup.")
+                return True
             print("    .env migrated but required fields are blank.")
-            _print_credential_next_step()
+            _print_credential_next_step(course_root)
             return False
         print("  ⚠ Migration declined — creating new .env stub instead.")
 
@@ -586,8 +682,14 @@ def step_3_env_stub(*, course_root: Path, auto_yes: bool, check_only: bool) -> b
         if stub_is_filled(env_path.read_text(encoding="utf-8")):
             print("Step 3/14: ✓ .env present + required fields filled — skipping.")
             return True
+        # #685: the token popup saves the token to the token file, not this .env,
+        # so blank fields here are expected once the token resolves from there.
+        if resolved:
+            print(f"Step 3/14: ✓ credentials resolve from {where}; .env holds only "
+                  "this course's settings.")
+            return True
         print(f"Step 3/14: ⚠ .env exists at {env_path} but required fields are blank.")
-        _print_credential_next_step()
+        _print_credential_next_step(course_root)
         return False
     if check_only:
         print(f"Step 3/14: would write a .env stub to {env_path}.")
@@ -603,49 +705,52 @@ def step_3_env_stub(*, course_root: Path, auto_yes: bool, check_only: bool) -> b
         print("  ✓ Added .env to .gitignore first, so git never publishes it.")
     env_path.write_text(env_stub_content(), encoding="utf-8")
     print(f"  ✓ Wrote stub to {env_path}.")
-    _print_credential_next_step()
+    if resolved:
+        print(f"  ✓ Credentials resolve from {where}; the token stays there, not in .env.")
+        return True
+    _print_credential_next_step(course_root)
     return False  # halt — the two required values still have to come from somewhere
 
 
-def step_4_uv_sync(*, auto_yes: bool, check_only: bool) -> bool:
+def step_4_uv_sync(*, auto_yes: bool, check_only: bool, mode: str = "maintainer") -> bool:
     # Honest message either way — uv sync is idempotent, but a fresh
     # invocation via `uv run` already auto-syncs, so we only PROMPT for a
     # fresh install. When .venv exists we just verify (no prompt).
+    # #692: the dev group (pytest, ruff, pre-commit) is for changing the toolkit;
+    # pyproject's default-groups = [] keeps it out unless asked for, here.
+    cmd = ["uv", "sync"] if mode == "adopter" else ["uv", "sync", "--group", "dev"]
+    shown = " ".join(cmd)
     venv_exists = is_uv_synced()
     if check_only:
         if venv_exists:
-            print("Step 4/14: ✓ .venv exists — would verify with `uv sync --group dev`.")
+            print(f"Step 4/14: ✓ .venv exists — would verify with `{shown}`.")
         else:
-            print("Step 4/14: would run `uv sync --group dev` (creates .venv + installs deps).")
+            print(f"Step 4/14: would run `{shown}` (creates .venv + installs deps).")
         return True
     if venv_exists:
-        print("Step 4/14: ✓ .venv exists — verifying deps with `uv sync --group dev`...")
+        print(f"Step 4/14: ✓ .venv exists — verifying deps with `{shown}`...")
     else:
-        print("Step 4/14: running `uv sync --group dev` (creates .venv + installs deps)...")
-    if not run_subprocess(["uv", "sync", "--group", "dev"], cwd=REPO_ROOT, timeout=180):
+        print(f"Step 4/14: running `{shown}` (creates .venv + installs deps)...")
+    if not run_subprocess(cmd, cwd=REPO_ROOT, timeout=180):
         return False
     print("  ✓ Deps synced.")
     return True
 
 
 def step_5_rust_optional(*, check_only: bool, with_rust: bool) -> bool:
-    """Install Rust (OPTIONAL in v1.5.x - opt-in via --with-rust flag)."""
+    """Rust speed-up: optional, opt-in via --with-rust (#692: current text)."""
     if not with_rust:
-        print("Step 5/14: ⏭  Rust installation skipped (optional in v1.5.x).")
-        print("          For 10-100x speedup on large courses: cb-init --with-rust")
-        print("          Rust will become required in v2.x.")
+        print("Step 5/14: ⏭  Rust speed-up skipped (optional; only for very large courses: "
+              "--with-rust).")
         return True
 
-    # If --with-rust provided, show message that manual install is needed for v1.5.0
-    # Auto-install will be added in v1.5.1
     if check_only:
-        print("Step 5/14: Rust installation requested via --with-rust")
-        print("          (v1.5.0: manual install required; auto-install in v1.5.1)")
+        print("Step 5/14: Rust speed-up requested via --with-rust (manual install).")
         return True
 
-    print("Step 5/14: Rust installation requested via --with-rust")
+    print("Step 5/14: Rust speed-up requested via --with-rust")
     print()
-    print("  v1.5.0 requires manual Rust installation:")
+    print("  Rust is installed by hand:")
     print("    1. Install Rust via rustup:")
     print("       curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh")
     print()
@@ -656,14 +761,18 @@ def step_5_rust_optional(*, check_only: bool, with_rust: bool) -> bool:
     print(f"       cd {REPO_ROOT / 'lib' / 'tools' / 'fix_override_recalc_rs'}")
     print("       cargo build --release")
     print()
-    print("  Auto-install will be added in v1.5.1")
-    print()
     return True
 
 
-def step_6_playwright(*, auto_yes: bool, check_only: bool, skip: bool) -> bool:
+def step_6_playwright(*, auto_yes: bool, check_only: bool, skip: bool,
+                      mode: str = "maintainer") -> bool:
     if skip:
         print("Step 6/14: ⏭ skipped via --skip-playwright.")
+        return True
+    if mode == "adopter":
+        # #692: downloaded the first time a task needs it (grader_follow_share_url).
+        print("Step 6/14: ⏭ the browser for shared AI chat links (~92 MB) is downloaded "
+              "the first time a task needs it.")
         return True
     if is_playwright_chromium_installed():
         print("Step 6/14: ✓ Playwright Chromium already installed — skipping.")
@@ -686,7 +795,11 @@ def step_6_playwright(*, auto_yes: bool, check_only: bool, skip: bool) -> bool:
     return True
 
 
-def step_7_pre_commit(*, auto_yes: bool, check_only: bool) -> bool:
+def step_7_pre_commit(*, auto_yes: bool, check_only: bool, mode: str = "maintainer") -> bool:
+    if mode == "adopter":
+        # #692: the commit checks (ruff, actionlint) are for changing the toolkit.
+        print("Step 7/14: ⏭ commit checks are for changing the toolkit — skipped.")
+        return True
     if is_pre_commit_installed():
         print("Step 7/14: ✓ pre-commit hook already installed — skipping.")
         return True
@@ -709,18 +822,15 @@ def step_7_pre_commit(*, auto_yes: bool, check_only: bool) -> bool:
 
 def step_8_canvas_smoke(*, cwd: Path, check_only: bool) -> bool:
     env_path = cwd / ".env"
-    if not env_path.exists():
-        print("Step 8/14: ⚠ No .env at " + str(env_path) + " — cannot smoke-test. Skipping.")
-        return True
-    env_vars: dict[str, str] = {}
-    for line in env_path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        k, _, v = line.partition("=")
-        env_vars[k.strip()] = v.strip().strip('"').strip("'")
+    env_vars = read_env_file(env_path)
     token = env_vars.get("CANVAS_API_TOKEN", "")
     base_url = env_vars.get("CANVAS_BASE_URL", "")
+    token_in_env_file = bool(token)
+    if not token or not base_url:
+        # #685: the token usually lives in the token file (the popup saves it there).
+        resolved = _resolved_credentials(cwd)
+        token = token or resolved.get("CANVAS_API_TOKEN", "")
+        base_url = base_url or resolved.get("CANVAS_BASE_URL", "")
     if not token or not base_url:
         print("Step 8/14: ⚠ CANVAS_API_TOKEN or CANVAS_BASE_URL blank — cannot smoke-test.")
         return True
@@ -733,7 +843,12 @@ def step_8_canvas_smoke(*, cwd: Path, check_only: bool) -> bool:
     ok, msg = smoke_test_canvas(token, base_url)
     if not ok:
         print("  ✗ Smoke test failed: " + msg)
-        print("    Check CANVAS_API_TOKEN + CANVAS_BASE_URL in " + str(env_path))
+        if token_in_env_file:
+            print("    Check CANVAS_API_TOKEN + CANVAS_BASE_URL in " + str(env_path))
+        else:
+            # The token came from the token file: enter it again there, never in .env.
+            print("    The saved Canvas token or address didn't work. Enter the token again:")
+            print("    cb_enter_token.py --popup --base-url <their Canvas address> (never in chat).")
         return False
     print("  ✓ Authenticated as " + msg + ".")
     return True
@@ -743,15 +858,18 @@ def step_9_surface_docs(*, mode: str) -> bool:
     print("Step 9/14: setup complete.")
     print()
     print("Next:")
-    print("  • Read " + str(REPO_ROOT) + "/AGENTS.md — Active Context tells you what's where")
-    print("  • Tools under lib/tools/ — try `uv run python lib/tools/course_audit.py --help`")
-    print("  • For grading workflows, see docs/grading_readme.md + lib/agents/canvas_grader.md")
     if mode == "adopter":
-        print("  • Share back — three zero-friction paths (no GitHub account needed):")
-        print("      ./bin/cb-report-bug    bug: <description>          # toolkit broke")
-        print("      ./bin/cb-report-bug    enhancement: <description>  # want a feature")
-        print("      ./bin/cb-share         share: <description>        # built something to contribute")
-        print("    See README → 'How can you share back?' or .github/CONTRIBUTING.md for the full shape.")
+        print("  • Read AGENTS.md in the course folder: the toolkit's rules, then the course's own section")
+    else:
+        print("  • Read " + str(REPO_ROOT) + "/AGENTS.md — Active Context tells you what's where")
+    print("  • What the instructor can ask once setup finishes, in plain words:")
+    print('      "Run a course health audit."  "Help me grade <assignment>."')
+    print("      More: README → What you can ask your AI agent to do.")
+    print("  • For grading workflows, see docs/grading-readme.md + lib/agents/canvas_grader.md")
+    if mode == "adopter":
+        print("  • Share back, no GitHub account needed: the instructor just says")
+        print('      "report a bug: …", "suggest a feature: …" or "share this: …", and you file it')
+        print("      (cb_report_bug.py / bin/cb-share). See .github/CONTRIBUTING.md.")
     else:
         print("  • [maintainer mode] share-back hints suppressed; you ARE the maintainer.")
     print()
@@ -768,7 +886,7 @@ def step_10_gitignore(*, course_root: Path, is_subdir: bool, mode: str,
     was treated the same as the maintainer's own standalone dev checkout, and
     silently got no course .gitignore, no Canvas sync, no course content at
     all. The signal for "is this the maintainer's own repo" already existed
-    (`mode`, from `detect_mode_from_remote`) — it just wasn't being used here."""
+    (`mode`, from `detect_mode`) — it just wasn't being used here."""
     if mode == "maintainer":
         print("Step 10/14: ⏭  Maintainer mode — .gitignore not needed.")
         return True
@@ -791,7 +909,12 @@ quality_report.md
     from _grading_area import describe, ensure_grading_area  # #653
     grading_line = describe(ensure_grading_area(course_root, apply=not check_only))
 
-    if gitignore_path.exists():
+    # Step 3 adds `.env` to .gitignore before writing the .env (#462), creating
+    # it when missing; a file holding only that line is setup's own, so fill it
+    # in (#693). Any other .gitignore is the course's: leave it alone.
+    only_env = (gitignore_path.exists() and
+                gitignore_path.read_text(encoding="utf-8").split() == [".env"])
+    if gitignore_path.exists() and not only_env:
         print(f"Step 10/14: ✓ .gitignore exists at {gitignore_path} — skipping.")
         print(f"  {grading_line}")
         return True
@@ -817,6 +940,17 @@ def step_11_canvas_sync(*, course_root: Path, is_subdir: bool, mode: str,
         print("          Run manually: uv run python lib/tools/canvas_sync.py --pull")
         return True
 
+    if not course_id_known(course_root):
+        # #686: nothing asked for it before; say what to do rather than fail the pull.
+        if check_only:
+            print("Step 11/14: would ask which Canvas course this folder is for (none set yet).")
+            return True
+        print("Step 11/14: ⚠ this folder doesn't say which Canvas course it's for yet.")
+        print("    NEXT STEP — FOR THE AGENT, NOT THE INSTRUCTOR:")
+        _print_course_id_ask(indent="      ", number="1")
+        print("      2. Re-run cb-init yourself (keep --yes if the instructor already said yes).")
+        return False
+
     if check_only:
         print("Step 11/14: would run canvas-sync --pull from course root")
         return True
@@ -841,10 +975,10 @@ def step_12_generate_agents_md(*, course_root: Path, is_subdir: bool, mode: str,
     """Generate course-specific AGENTS.md content — every ADOPTER course needs
     this, nested or flat, but the SHAPE differs:
 
-    Nested: two files. `canvas-toolbox/AGENTS.md` is the toolkit's own; this
-    writes a SEPARATE course-root stub that points at it and carries the
-    course-specific half (Quality Discipline, grading pointer, vendored-tools
-    reminder, HERMES stub) via merge_cleanup.default_course_content(flat=False).
+    Nested (#705): the course folder's AGENTS.md is a copy of the toolkit's
+    constitution (course_agents_md), then the course's own section; an older
+    file becomes that section, after a backup. Also links `.venv` to the
+    toolkit's environment, so tools run from the course folder.
 
     Flat: ONE file. cb_flatten.py's own apply_agents_md_step() already writes
     the merged AGENTS.md — constitution + the same shared course-half, via
@@ -877,48 +1011,34 @@ def step_12_generate_agents_md(*, course_root: Path, is_subdir: bool, mode: str,
               "generate it directly here.")
         return check_only  # advisory in --check; a real failure otherwise
 
-    if agents_md_path.exists():
-        print(f"Step 12/14: ✓ AGENTS.md exists at {agents_md_path} — skipping.")
-        return True
-
+    # #705: the course folder's AGENTS.md holds the toolkit's rules (every AI tool
+    # loads the AGENTS.md where it opens; none follows a pointer), then the
+    # course's own section. An older file becomes that section, after a backup.
+    from course_agents_md import (describe, describe_venv, ensure_nested_agents_md,
+                                  ensure_venv_link, size_warning)
+    status = ensure_nested_agents_md(course_root, REPO_ROOT, __version__, apply=not check_only)
+    print(f"Step 12/14: the course folder's AGENTS.md: {describe(status)}")
+    warning = size_warning(course_root)
+    if warning:
+        print(warning)
+    venv = ensure_venv_link(course_root, REPO_ROOT, apply=not check_only)
+    print(f"  Running tools from the course folder: {describe_venv(venv)}")
     if check_only:
-        print("Step 12/14: would generate course-specific AGENTS.md")
         return True
-
-    course_body = (default_course_content(flat=False) if default_course_content
-                  else "[merge_cleanup.py unavailable — re-sync the toolkit, then "
-                       "re-run cb-init to fill this section in]")
-
-    # Create stub that references canvas-toolbox/AGENTS.md
-    stub_content = f"""---
-name: {course_root.name}-context
-description: Course-specific context for {course_root.name}
----
-
-# {course_root.name}
-
-This course uses canvas-toolbox for Canvas course management.
-
-## Toolkit Documentation
-
-See [canvas-toolbox/AGENTS.md](canvas-toolbox/AGENTS.md) for:
-- Available tools and CLI commands
-- Agent knowledge and workflows
-- Canvas API patterns
-
----
-
-{course_body}
-"""
-
-    agents_md_path.write_text(stub_content, encoding="utf-8")
-    print(f"  ✓ Created AGENTS.md stub at {agents_md_path}")
-    print("    This file will grow with HERMES learning as you work with Claude.")
 
     # Claude Code does NOT read AGENTS.md — it reads CLAUDE.md / .claude/CLAUDE.md.
     # Without this shim the file we just wrote never reaches a session. Imported
     # here rather than at module scope because cb_update imports THIS module.
-    from cb_update import CLAUDE_SHIM, install_claude_shim, plan_claude_shim
+    from cb_update import (CLAUDE_SHIM, SKILL_RUNTIMES, SKILLS, ensure_gitignore,
+                           install_claude_shim, install_skill_symlinks, plan_claude_shim,
+                           plan_skill_symlinks)
+    # #706: the skills, for every AI tool (.claude/skills and .agents/skills).
+    for runtime in SKILL_RUNTIMES:
+        plan = plan_skill_symlinks(course_root, REPO_ROOT.name, SKILLS, runtime)
+        done = install_skill_symlinks(plan, apply=True)
+        ok = sum(st in ("present", "linked", "copied") for _, st in done)
+        print(f"  ✓ skills in {runtime}/skills/: {ok} of {len(SKILLS)}")
+    ensure_gitignore(course_root, SKILLS, apply=True)
     link, rel = plan_claude_shim(course_root)
     status = install_claude_shim(link, rel, apply=True)
     print(f"  ✓ {CLAUDE_SHIM} → {rel} ({status}) — Claude Code reads CLAUDE.md, "
@@ -1023,6 +1143,9 @@ def _install_allow_learning_hook(*, course_root: Path, check_only: bool) -> None
         return
     from allow_learning import describe_hooks, ensure_hooks
     print(f"  {describe_hooks(ensure_hooks(course_root, 'canvas-toolbox', apply=not check_only))}")
+    from allow_learning import describe_codex_asks, ensure_codex_asks  # #782
+    if line := describe_codex_asks(ensure_codex_asks(course_root, apply=not check_only, toolkit_subdir='canvas-toolbox')):
+        print(f"  {line}")
 
 
 def _install_guardian_hook(*, course_root: Path, check_only: bool) -> None:
@@ -1089,8 +1212,9 @@ def main() -> int:
                         help="flat install: all, none, or selected optional skills separated by commas")
     parser.add_argument(
         "--mode", choices=["maintainer", "adopter"], default=None,
-        help=("Default: auto-detected from `git remote get-url origin` "
-              "(maintainer iff it's chaz-clark/canvas-toolbox, else adopter). "
+        help=("Default: auto-detected (adopter when a course folder surrounds "
+              "the toolkit clone; else maintainer iff the toolkit's origin is "
+              "chaz-clark/canvas-toolbox). "
               "Pass explicitly to override detection — e.g. force --mode "
               "adopter while testing adopter-facing behavior from a "
               "maintainer checkout."),
@@ -1110,9 +1234,8 @@ def main() -> int:
     )
     parser.add_argument(
         "--with-rust", action="store_true",
-        help="Install Rust toolchain and build high-performance binaries. "
-             "Optional in v1.5.x (provides 10-100x speedup for large courses). "
-             "Will become required in v2.x.",
+        help="Show how to install Rust and build the optional high-performance "
+             "binaries (10-100x faster on very large courses).",
     )
     parser.add_argument(
         "--with-handoffs", action="store_true",
@@ -1165,8 +1288,12 @@ def main() -> int:
     # silently ran adopter steps (Canvas sync, course AGENTS.md, course
     # .gitignore) against the toolkit's own repo. Auto-detection was already
     # computed correctly; it just was never made authoritative.
+    # #689: the toolkit's own origin (not the cwd's), and never maintainer
+    # with a course folder around it, however setup was started. The admin
+    # fork's own checkout is always the maintainer's.
+    remote = get_git_remote_origin(REPO_ROOT)
     detected = ("maintainer" if in_local_fork
-                else detect_mode_from_remote(get_git_remote_origin()))
+                else detect_mode(remote, REPO_ROOT, course_folder_around(REPO_ROOT)))
     if args.mode is not None:
         mode = args.mode
         if mode != detected:
@@ -1176,6 +1303,9 @@ def main() -> int:
     else:
         mode = detected
         print("    mode:      " + mode + " (auto-detected)")
+        if mode == "maintainer":
+            print("               AGENT: if " + str(REPO_ROOT.parent) + " is the instructor's "
+                  "course folder, run setup again with --mode adopter.")
     if args.check:
         print("    --check:   no writes will occur")
     print()
@@ -1183,13 +1313,14 @@ def main() -> int:
     step_funcs = [
         lambda: step_1_install_uv(auto_yes=args.yes, check_only=args.check),
         lambda: step_2_install_python(auto_yes=args.yes, check_only=args.check),
-        lambda: step_3_env_stub(course_root=COURSE_ROOT, auto_yes=args.yes, check_only=args.check),
-        lambda: step_4_uv_sync(auto_yes=args.yes, check_only=args.check),
+        lambda: step_3_env_stub(course_root=COURSE_ROOT, auto_yes=args.yes, check_only=args.check,
+                                mode=mode),
+        lambda: step_4_uv_sync(auto_yes=args.yes, check_only=args.check, mode=mode),
         lambda: step_5_rust_optional(check_only=args.check, with_rust=args.with_rust),
         lambda: step_6_playwright(
-            auto_yes=args.yes, check_only=args.check, skip=args.skip_playwright,
+            auto_yes=args.yes, check_only=args.check, skip=args.skip_playwright, mode=mode,
         ),
-        lambda: step_7_pre_commit(auto_yes=args.yes, check_only=args.check),
+        lambda: step_7_pre_commit(auto_yes=args.yes, check_only=args.check, mode=mode),
         lambda: step_8_canvas_smoke(cwd=COURSE_ROOT, check_only=args.check),
         lambda: step_9_surface_docs(mode=mode),
         lambda: step_10_gitignore(course_root=COURSE_ROOT, is_subdir=IS_SUBDIRECTORY, mode=mode, check_only=args.check),
@@ -1201,7 +1332,13 @@ def main() -> int:
     ]
 
     for fn in step_funcs:
-        ok = fn()
+        try:
+            ok = fn()
+        except NoOneToAnswer:
+            print_needs_a_yes()
+            print()
+            print("cb-init stopped. Address the message above + re-run.")
+            return 1
         if not ok and not args.check:
             # Normal-mode failure: stop. In --check mode, continue so the
             # operator sees the full plan.

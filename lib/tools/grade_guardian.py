@@ -16,13 +16,14 @@ WHAT IT DENIES
     endpoint or grade payload). ALSO the RUN of an existing bypass script: for a
     `python x.py` / `uv run … x.py` command it reads x.py and blocks if the file
     body carries that write signature (the create/edit hooks can't catch a script
-    that already exists, and the write is hidden inside the file). Invocations of
-    the sanctioned tools under lib/tools/ are exempt. ALSO a raw READ of a FERPA
+    that already exists, and the write is hidden inside the file). Running the
+    sanctioned tools under lib/tools/ is exempt from that read. ALSO a raw READ of a FERPA
     Zone-2 file in the shell (`cat`/`head`/`tail`/`less`/python `open()` on
     .keymap.json et al.) — the Read-tool block below doesn't cover `cat`, so an agent
     denied Read reached for the shell to reconstruct the code↔user_id map (#270).
     Metadata (`wc`/`ls`/`stat`) and the sanctioned `grep <code> … | cut -f1,2`
-    verification are not raw-display verbs and still pass; lib/tools/ readers exempt.
+    verification are not raw-display verbs and still pass. Only the part of a
+    command that runs a lib/tools/ script is exempt from the shell checks (#738).
   - Write/Edit: creating/editing a file (outside lib/tools/) whose contents carry
     that same Canvas-write signature — this catches the bypass SCRIPT at creation,
     which is the only reliable catch (a Bash hook can't see inside `python x.py`).
@@ -63,6 +64,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -161,7 +163,7 @@ def _code_only(body: str) -> str:
         return body
 
 # The sanctioned tool source. Writing Canvas-write code here is legitimate — this
-# IS the reviewed tooling; running these scripts is the safe path.
+# IS the reviewed tooling (Write/Edit only; a shell command is checked part by part).
 _TOOLS_PATH = re.compile(r"/lib/tools/[^/\\]+\.py$")
 
 # Prose/doc files — a code example inside a design doc is not an executable bypass.
@@ -420,7 +422,6 @@ def credential_path_re() -> re.Pattern:
 # appeared *somewhere*, even though the only thing reaching it was key names. The
 # denial message recommends that exact command — so the guard was refusing its own
 # documented escape hatch, which is how a guardrail stops being respected.
-_SEGMENTS = re.compile(r"\|\||&&|[;|\n]")
 
 # The sanctioned key-name inspection: `grep -o` with an ANCHORED pattern ending at
 # `=`, which by construction emits key names and never a value. Anything else that
@@ -442,14 +443,46 @@ _CONTENT_FILTER = re.compile(r"\b(grep|egrep|fgrep|rg|ag|awk|sed|cut|tr|xargs)\b
 
 # The token file and its folder in the HOME directory. Not a course folder's own
 # `.canvas/` (audit records, gradebook mirrors), which carries no credential.
+# _TOKEN_DIR_ANY is the folder and anything in it. _TOKEN_DIR lets one thing
+# through: a plain file name other than config, for a command that only displays
+# it (_DISPLAY_ONLY), and only when that file isn't the token file under another
+# name (_token_alias). The instructor's voicing profile, ~/.canvas/FEEDBACK_VOICE.md,
+# sits beside the token file and the voicing skill loads it (#684).
 _HOME_DIR = (r"(?:~|\$\{?HOME\}?|%USERPROFILE%|\$env:USERPROFILE|/(?:Users|home)/[^/\s'\"]+"
              r"|[A-Za-z]:/Users/[^/\s'\"]+)")
-_TOKEN_DIR = re.compile(_HOME_DIR + r"/+\.canvas(?=/|[\s'\";|&)<>]|$)", re.IGNORECASE)
+# A plain file name in the folder other than config, ending the word: the one
+# thing _TOKEN_DIR lets through. Anything else after the folder (a quote trick
+# like con""fig, braces, a subfolder, `..`) still counts as the folder.
+_PLAIN_FILE = r"""/+(?!config\b)[A-Za-z0-9_][\w.-]*(?=['"]?(?:[\s;|&)<>]|$))"""
+_TOKEN_DIR_ANY = re.compile(_HOME_DIR + r"/+\.canvas(?=/|[\s'\";|&)<>]|$)", re.IGNORECASE)
+_TOKEN_DIR = re.compile(_HOME_DIR + r"/+\.canvas(?!" + _PLAIN_FILE + r")(?=/|[\s'\";|&)<>]|$)",
+                        re.IGNORECASE)
+# Commands that only show a file. Not cp/ln/mv (a copy or link of the token file
+# under a plain name), not sed/awk/rg (they can run commands).
+_DISPLAY_ONLY = re.compile(r"^\s*(?:cat|head|tail|less|more|bat|nl|wc|grep|egrep|fgrep|ls|stat|file"
+                           r"|type|Get-Content|gc)\b", re.IGNORECASE)
+_PLAIN_NAME = re.compile(_HOME_DIR + r"/+\.canvas/+([A-Za-z0-9_][\w.-]*)", re.IGNORECASE)
+_HOME = Path.home()
+
+
+def _token_alias(text: str) -> bool:
+    """True if a plain file named in the home .canvas folder is the token file under
+    another name: a link to it, or a second name for the same file (#684 review)."""
+    real = _HOME / ".canvas" / "config"
+    for m in _PLAIN_NAME.finditer(text):
+        try:
+            if os.path.samefile(_HOME / ".canvas" / m.group(1), real):
+                return True
+        except OSError:
+            continue
+    return False
 _TOKEN_FILE = re.compile(r"\.canvas/+(?:\./)*(?:config\b|[^\s/'\"]*[*?\[])", re.IGNORECASE)
 _HOME_GLOB = re.compile(_HOME_DIR + r"/\.[^/\s'\"]*[*?\[]", re.IGNORECASE)
-# The two names as separate pieces: Path.home() / ".canvas" / "config", Join-Path.
-_SPLIT_NAME = re.compile(r"""\.canvas['"\s,)]""" + r"""[\s\S]*?['"\s,(/]config['"\s,)]""",
-                         re.IGNORECASE)
+# The two names as separate pieces: Path.home() / ".canvas" / "config", Join-Path,
+# and "/.canvas/" + "config" (#732: the folder string ending in a slash, then the
+# name as the very next string, so a course's own .canvas/ folder isn't caught).
+_SPLIT_NAME = re.compile(r"""\.canvas['"\s,)]""" + r"""[\s\S]*?['"\s,(/]config['"\s,)]"""
+                         r"""|\.canvas/['"]\s*[+.,]?\s*['"]config['"]""", re.IGNORECASE)
 _HOME_ROOT = re.compile(r"(?:^|\s)['\"]?" + _HOME_DIR + r"/?['\"]?(?=\s|$)", re.IGNORECASE)
 _CD = re.compile(r"^\s*(?:cd|pushd|Set-Location|sl|chdir)\b\s*(?P<to>\S*)", re.IGNORECASE)
 # Running a toolkit script with an interpreter (or directly). Only that part of a
@@ -482,9 +515,41 @@ def _strip_search_pattern(seg: str) -> str:
     return re.sub(r"""(\s)(['"])(?:(?!\2).)*\2""", r"\1", seg, count=1)
 
 
-def _names_token(seg: str, in_dir: bool) -> bool:
-    return bool(_TOKEN_FILE.search(seg) or _TOKEN_DIR.search(seg) or _HOME_GLOB.search(seg)
-                or _SPLIT_NAME.search(seg)
+def _is_token_file(path: str) -> bool:
+    """True if a path the file reader or search tool was given is the token file,
+    whatever it's called (a link to it, or a second name for the same file)."""
+    try:
+        return bool(path) and os.path.samefile(os.path.expanduser(path),
+                                               _HOME / ".canvas" / "config")
+    except (OSError, ValueError):
+        return False
+
+
+def _words(seg: str) -> list[str] | None:
+    """The segment split the way the shell splits it, quotes removed, so
+    `con""fig` reads as config and `"it's"` stays one word; None if it won't parse."""
+    try:
+        return shlex.split(seg)
+    except ValueError:
+        return None
+
+
+# Two string literals side by side, joined or not by + or . ("/.can" + "vas/config",
+# '~/.can' 'vas/config'). Closing one and opening the next is removed, so the name
+# they spell is seen whole (#743). A path computed at run time (from a variable, an
+# environment value, chr() or a decoder) is out of a pattern's reach: the hook is a
+# tripwire, and the token file's own permissions are the lock.
+_LITERAL_JOIN = re.compile(r"""['"]\s*[+.]?\s*['"]""")
+
+
+def _join_literals(text: str) -> str:
+    return _LITERAL_JOIN.sub("", text)
+
+
+def _names_token(seg: str, in_dir: bool, display: bool = False) -> bool:
+    folder = _TOKEN_DIR if display else _TOKEN_DIR_ANY
+    return bool(_TOKEN_FILE.search(seg) or folder.search(seg) or _HOME_GLOB.search(seg)
+                or _SPLIT_NAME.search(seg) or (display and _token_alias(seg))
                 or (in_dir and re.search(r"(?<![\w-])(?:\./)?config\b|\*", seg)))
 
 
@@ -493,27 +558,46 @@ def token_file_read(cmd: str) -> bool:
     (~/.canvas/config) or prints the token. Checked one part at a time, before any
     other exemption; only a part that runs a toolkit script is exempt, and only
     when it doesn't itself name the token file."""
-    cmd = cmd.replace("\\", "/")
-    if re.search(r"(?:^|\s)#", cmd):
-        cmd = re.sub(r"(?:^|\s)#[^\n]*", "", cmd)           # a shell comment runs nothing
     in_dir = at_home = upstream = False
     named_var = None
-    for seg in _SEGMENTS.split(cmd):
+    # Split where the shell does (#724): a `;` or `|` inside quotes is part of the
+    # program text, so a path in one statement and a read in the next stay together.
+    for _sep, seg in _segments(cmd):
+        # before / for \, so an escaped quote stays one (#743); a search pattern isn't a path
+        shell_words = _words(_strip_search_pattern(seg))
+        seg = seg.replace("\\", "/")
         if _ENV_TOKEN.search(seg):
             return True
         cd = _CD.search(seg)
         if cd:
             to = cd.group("to").strip("'\"").rstrip("/")
-            if _TOKEN_DIR.search(to) or (at_home and to in (".canvas", "./.canvas")):
+            if _TOKEN_DIR_ANY.search(to) or (at_home and to in (".canvas", "./.canvas")):
                 in_dir, at_home = True, False
             else:
                 in_dir = False
                 at_home = to in ("", "~") or bool(re.fullmatch(_HOME_DIR, to, re.IGNORECASE))
             continue
         body = _strip_search_pattern(seg)
-        names = _names_token(body, in_dir)
-        if _RUNS_TOOL.search(body) and not names:
-            continue
+        words = _words(body)
+        display = bool(_DISPLAY_ONLY.search(body))
+        names = _names_token(body, in_dir, display) or (
+            words is not None and _names_token(" ".join(words), in_dir, display)) or (
+            _names_token(_join_literals(body), in_dir, display)) or (
+            shell_words is not None and _names_token(
+                _join_literals(" ".join(shell_words)).replace("\\", "/"), in_dir, display))
+        if _RUNS_TOOL.search(body):
+            # #684: a toolkit run may mention the folder in prose (a bug report's
+            # --body): one shell word with a space in it and nothing that runs. The
+            # token file itself counts wherever it's named.
+            if words is None:
+                mentions = names
+            else:
+                prose = {w for w in words if re.search(r"\s", w) and not re.search(r"[$`]", w)}
+                mentions = (_TOKEN_FILE.search(body) or _SPLIT_NAME.search(body)
+                            or any(_TOKEN_FILE.search(w) or _SPLIT_NAME.search(w) for w in words)
+                            or _names_token(" ".join(w for w in words if w not in prose), in_dir))
+            if not mentions:
+                continue
         if _SEARCH_CMD.search(seg) and re.search(r"\s-\w*[rR]\b|--recursive|^\s*(?:rg|ag)\b", seg) \
                 and _HOME_ROOT.search(body):
             return True                                       # searching all of home
@@ -536,26 +620,85 @@ def token_file_read(cmd: str) -> bool:
     return False
 
 
+# A shell variable given a value: `f=…`, `export`/`local`/`declare`/`readonly f=…`,
+# or `for f in …` (#738).
+_VAR_BIND = re.compile(
+    r"""^\s*(?:(?:export|local|declare|typeset|readonly)(?:\s+-\w+)*\s+)?([A-Za-z_]\w*)=(['"]?)(\S+?)\2\s*$"""
+    r"""|^\s*for\s+([A-Za-z_]\w*)\s+in\s+(.+?)\s*$""")
+# uv options whose value is the next word (`--project canvas-toolbox`).
+_UV_VALUE_OPTS = {"--project", "--directory", "--with", "--with-requirements", "--with-editable",
+                  "--python", "-p", "--env-file", "--group", "--extra", "--package",
+                  "--index", "--index-url", "--extra-index-url", "--find-links", "-f", "-w"}
+_TOOL_SCRIPT = re.compile(r"(?:.*/)?lib/tools/[\w.-]+\.py")
+
+
+def _is_tool_run(seg: str) -> bool:
+    """True if this part runs a toolkit script: the tool's path is the script run,
+    after `uv run` and its options and an optional python and its options. A tool
+    path only mentioned (`python -c "…" lib/tools/x.py`) doesn't count (#738 review).
+    A heredoc fed to the tool is its input, so only the text before `<<` is read."""
+    words = _words(re.split(r"<<", seg.replace("\\", "/"), maxsplit=1)[0])
+    if not words:
+        return False
+    i = 0
+    while i < len(words) and re.fullmatch(r"[A-Za-z_]\w*=.*", words[i]):
+        i += 1                              # CB_X=1 uv run …
+    if words[i:i + 2] == ["uv", "run"]:
+        i += 2
+        while i < len(words) and words[i].startswith("-"):
+            i += 2 if words[i] in _UV_VALUE_OPTS else 1
+    if i < len(words) and re.fullmatch(r"python[\d.]*|py", words[i].rsplit("/", 1)[-1]):
+        i += 1
+        while i < len(words) and words[i].startswith("-"):
+            if words[i] in ("-c", "-m") or words[i].startswith(("-c", "-m")):
+                return False
+            i += 2 if words[i] in ("-X", "-W") else 1
+    return i < len(words) and bool(_TOOL_SCRIPT.fullmatch(words[i]))
+
+
 def _credential_leak(cmd: str, cred_re: re.Pattern) -> bool:
     """True if any single pipeline/command segment BOTH names a credential file AND
     reads its contents rawly. Segment-scoped so downstream `| head` on already-safe
     output is fine, while `cat file | head` — where the segment touching the file is
-    the raw read — is not."""
-    for seg in _SEGMENTS.split(cmd):
+    the raw read — is not. Split where the shell does, quotes respected (#724).
+    Copying it out counts as reading it (#729), and so does handing a name piped
+    from an earlier part to xargs. Only a part that runs a toolkit script is exempt."""
+    upstream = False
+    cred_vars: dict[str, str] = {}         # shell variables holding a credential path (#738)
+    for _sep, seg in _segments(cmd):
+        for name, value in cred_vars.items():
+            seg = re.sub(rf"\$\{{?{name}\b\}}?", lambda _m, v=value: v, seg)
+        if _is_tool_run(seg):
+            continue                       # a toolkit run loads it in-process
+        bind = _VAR_BIND.match(seg)
+        if bind:
+            name, value = bind.group(1) or bind.group(4), bind.group(3) or bind.group(5)
+            if cred_re.search(value):
+                cred_vars[name] = value
+            else:
+                cred_vars.pop(name, None)
+        if upstream and re.search(r"\bxargs\b", seg) and (
+                _RAW_READ.search(seg) or _CONTENT_FILTER.search(seg.split("xargs", 1)[1])
+                or _copies_out(seg.split("xargs", 1)[1], re.compile(r"\S"))):
+            return True
         if not cred_re.search(seg):
             continue                       # this segment doesn't touch the file
+        if _LOOP_INPUT.match(seg) and "<<" in seg:
+            return True                    # #743: a reading loop is fed these names
+        upstream = True
         if _KEYNAME_GREP.search(seg) or _METADATA_ONLY.search(seg):
             continue                       # sanctioned: key names / metadata only
-        if _RAW_READ.search(seg) or _CONTENT_FILTER.search(seg):
+        if _RAW_READ.search(seg) or _CONTENT_FILTER.search(seg) or _copies_out(seg, cred_re):
             return True
     return False
+
 
 # Raw display / read of a file's contents. The constitution forbids these on Zone-2
 # files ("not with Read, cat, head, tail, or bare grep"). Deliberately EXCLUDES the
 # sanctioned filtered verification (`grep <code> .deid_master.csv | cut -d',' -f1,2`,
 # and `wc -l`/`ls`/`stat`) — those don't dump raw rows, so they still pass.
 _RAW_READ = re.compile(  # case-sensitive: match the `head` command, not git `HEAD`
-    r"\b(cat|bat|head|tail|less|more|nl|xxd|od|strings)\b"
+    r"\b(cat|bat|head|tail|less|more|nl|xxd|od|strings|base64)\b"
     r"|\bopen\s*\(|\.read(?:_text|lines)?\s*\(|\bjson\.load\b"
 )
 
@@ -577,6 +720,124 @@ _INTERPRETER = re.compile(
     r"\b(python3?|node|perl|ruby|php|Rscript|bash|sh|zsh|osascript)\b")
 _INTERPRETER_NAMES = {"python", "python3", "node", "perl", "ruby", "php",
                       "Rscript", "bash", "sh", "zsh", "osascript"}
+
+
+# #729: commands that put a file's contents somewhere else. A copy of .env under
+# another name is a file this hook doesn't know, so copying one out counts as
+# showing it. Writing TO .env (`cp .env.example .env`) is not a copy out.
+# Copy verbs: every operand but the last is a source (all of them after -t).
+_COPY_VERBS = {"cp", "copy", "copy-item", "cpi", "mv", "move", "move-item", "mi", "ln",
+               "rsync", "scp", "install", "xcopy", "ditto", "rename-item", "rni", "ren"}
+# Archive and transfer verbs: any operand is read.
+_ARCHIVE_VERBS = {"tar", "zip", "7z", "gzip", "bzip2", "xz", "compress-archive", "robocopy",
+                  "mklink", "curl", "wget"}
+_OUT_VERBS = _COPY_VERBS | _ARCHIVE_VERBS | {"dd", "new-item", "ni"}
+_OUT_VERB_ANY = re.compile(r"(?<![\w-])(?:" + "|".join(sorted(_OUT_VERBS)) + r")(?![\w-])",
+                           re.IGNORECASE)
+# Options whose value names what is left OUT (`rsync --exclude .env`), or where
+# the output goes (`curl -o`): never a source.
+_SKIP_VALUE = {"--exclude", "--exclude-from", "-X", "-o", "--output", "-O"}
+# PowerShell options whose value is a source.
+_PS_SOURCE = {"-path", "-literalpath", "-lp"}
+# Program code that copies, moves, links or renames a file: a call whose first
+# argument is the file (shutil.copy, os.link, os.symlink), or a method on a Path.
+_CODE_ARG_VERBS = r"(?:copy\w*|move|symlink(?:_to)?|(?:hard)?link(?:_to)?|rename|replace)"
+_CODE_RECV_VERBS = r"(?:copy\w*|move|rename|replace|link_to)"
+_ENV_STR = r"""['"][^'"]*\.env['"]"""
+# A .env path as code writes it: a string, os.path.join(…, '.env'), Path(…) / '.env' (#743).
+_ENV_PATH = (rf"""(?:{_ENV_STR}|os\.path\.join\([^;\n]*?{_ENV_STR}\s*\)"""
+             rf"""|Path[\w.]*\([^;\n]*?\)\s*/\s*{_ENV_STR})""")
+_KW_ARG = r"(?:\w+\s*=\s*)?"               # copyfile(src=…): a keyword before the value
+_SRC_KW = r"[^;\n]*?\b(?:src|source)\s*=\s*"  # … or a later src= keyword
+# ... whose first argument, or Path, is a .env.
+_CODE_COPY = re.compile(
+    rf"""\b{_CODE_ARG_VERBS}\s*\(\s*{_KW_ARG}{_ENV_PATH}|\b{_CODE_ARG_VERBS}\s*\({_SRC_KW}{_ENV_PATH}"""
+    rf"""|Path\(\s*{_ENV_STR}\s*\)\s*\.\s*{_CODE_RECV_VERBS}\s*\(""",
+    re.IGNORECASE)
+_INTERPRETER_LOWER = {n.lower() for n in _INTERPRETER_NAMES}
+# A variable in program code holding a .env path, or a Path to one (#738).
+_CODE_ENV_VAR = re.compile(
+    rf"""\b([A-Za-z_]\w*)\s*=\s*(?:{_ENV_PATH}|Path\(\s*{_ENV_STR}\s*\))""")
+
+
+def _code_copies(seg: str) -> bool:
+    """Program code copying, moving, linking or renaming a .env, named directly
+    or through a variable (`p = '.env'; shutil.copy(p, 'o')`)."""
+    if _CODE_COPY.search(seg):
+        return True
+    for name in {m.group(1) for m in _CODE_ENV_VAR.finditer(seg)}:
+        n = re.escape(name)
+        if re.search(rf"""\b{_CODE_ARG_VERBS}\s*\(\s*{_KW_ARG}{n}\b|\b{_CODE_ARG_VERBS}\s*\({_SRC_KW}{n}\b"""
+                     rf"""|(?:Path\(\s*{n}\s*\)|\b{n})\s*\.\s*{_CODE_RECV_VERBS}\s*\(""", seg):
+            return True
+    return False
+_STDIN_FROM = re.compile(r"""(?<![<\d])\d?<(?![<(&])\s*(['"]?)([^\s;|&<>'"]+)\1""")
+
+
+def _copies_out(seg: str, cred_re: re.Pattern) -> bool:
+    """True if this segment copies, moves, links, uploads or archives a credential
+    file, or feeds it to a command on standard input. The copy command may sit
+    after a wrapper (sudo, env, git, aws s3). A segment that won't parse counts
+    when it names such a command."""
+    if any(cred_re.search(m.group(2)) for m in _STDIN_FROM.finditer(seg)):
+        return True
+    words = _words(seg)
+    if words is None:
+        return bool(_OUT_VERB_ANY.search(seg) or (_INTERPRETER.search(seg) and _code_copies(seg)))
+    names = [re.split(r"[/\\]", w)[-1].lower() for w in words]
+    if _code_copies(seg) and any(re.fullmatch(r"python[\d.]*", n) or n in _INTERPRETER_LOWER
+                                      for n in names):
+        return True
+    at = next((i for i, n in enumerate(names) if n in _OUT_VERBS), None)
+    if at is None:
+        return False
+    verb, args = names[at], words[at + 1:]
+    if any("{" in w and cred_re.search(w) for w in args):
+        return True                          # cp .env{,.bak}: the shell makes the names
+    if verb == "dd":
+        return any(w.startswith("if=") and cred_re.search(w) for w in args)
+    operands, skip, to_dir = [], False, False
+    for i, w in enumerate(args):
+        if skip:
+            skip = False
+            continue
+        low = w.lower()
+        if low in _PS_SOURCE or (low == "-target" and verb in ("new-item", "ni")):
+            if i + 1 < len(args) and cred_re.search(args[i + 1]):
+                return True
+            skip = True
+        elif w in _SKIP_VALUE or low == "-destination" or (w == "-x" and verb == "zip"):
+            skip = True
+        elif w.startswith("--target-directory") or re.fullmatch(r"-[a-z]{0,3}t(?:[a-z]{0,3}|[/.~$].*)", w):
+            to_dir = True
+        elif not w.startswith("-"):
+            operands.append(w)
+    if verb in ("new-item", "ni"):
+        return False
+    if verb in _ARCHIVE_VERBS:
+        return any(cred_re.search(w) for w in operands)
+    return any(cred_re.search(w) for w in (operands if to_dir else operands[:-1]))
+
+
+# Commands that turn their input lines into arguments (#732).
+_ARGS_FROM_INPUT = re.compile(r"\b(?:xargs|parallel)\b")
+# The `done` that closes a shell loop, and the `while`/`until` that opens one. A
+# heredoc on `done` is the loop's input; when the loop's body reads, copies or
+# filters a variable (`while read f; do cat "$f"`), its lines are file names (#743).
+# Out of reach: a heredoc that reaches the loop through a pipe (`done <<EOF | head`)
+# or a `{ …; } <<EOF` group, where the body attaches to another part.
+_LOOP_INPUT = re.compile(r"\s*done\b")
+_LOOP_START = re.compile(r"\s*(?:while|until)\b")
+
+
+def _loop_reads(segs: list[tuple[str, str]]) -> bool:
+    """The loop the next `done` closes reads, copies or filters a variable."""
+    for k in range(len(segs) - 1, -1, -1):
+        if _LOOP_START.match(segs[k][1]):
+            return any("$" in t and (_RAW_READ.search(t) or _OUT_VERB_ANY.search(t)
+                                     or _CONTENT_FILTER.search(t)) for _, t in segs[k:])
+    return False
+
 
 # A command-start boundary: `;` `&&` `&` `||` `|` `(` a backtick, or `$(`. Used to
 # find the word that actually governs a `<<` heredoc, as opposed to an unrelated
@@ -631,18 +892,48 @@ def _mask_quoted_heredocs(text: str) -> str:
     return "".join(out)
 
 
+# The plain split, used only as a fallback when a command ends inside a quote: the
+# shell would refuse such a command, so the quote-aware split misread it (#724).
+_PLAIN_SPLIT = re.compile(r"\|\||&&|[;|\n]")
+
+
+def _substitutions(body: str) -> list[str]:
+    """The commands an unquoted heredoc body runs: each `$(…)` and `…` (#731). An
+    unbalanced `$(` counts the rest of the body (fail closed)."""
+    found = re.findall(r"`([^`]*)`", body)
+    i = body.find("$(")
+    while i >= 0:
+        depth, j = 1, i + 2
+        while j < len(body) and depth:
+            depth += {"(": 1, ")": -1}.get(body[j], 0)
+            j += 1
+        found.append(body[i + 2:j - 1] if depth == 0 else body[i + 2:])
+        i = body.find("$(", j)
+    return found
+
+
 def _segments(cmd: str) -> list[tuple[str, str]]:
     """Split a shell command into [(separator_before, text)] at `||` `&&` `;` `|` and
     newlines that sit OUTSIDE quotes. Quoted text stays inside its segment, so
     `python3 -c "f='x'; print(open(f).read())"` is ONE unit — a `;` in it cannot separate
-    the path from the read. A heredoc body joins the segment of the last command on the
-    line that opened it, and is dropped unless that segment runs an interpreter.
+    the path from the read. `$'…'` is a quote in which a backslash escapes.
+    A comment (a `#` outside quotes, at the start or after a space or separator) is
+    dropped to the end of its line, so an apostrophe in it opens no quote (#724).
+    A heredoc body joins the segment of the last command on the line that opened it
+    when that segment runs an interpreter. Otherwise it is text being written, and is
+    dropped, except that in an unquoted heredoc each command the shell runs in it
+    (`$(…)`, backticks) becomes a segment of its own (#731).
+    If the command ends inside a quote, the plain split's pieces are added too, so
+    a misread can only make the check stricter. A line ending in a backslash is
+    joined to the next first, as the shell does (#732; inside single quotes the
+    shell wouldn't, which again only makes the check stricter).
     Not a shell parser: a regex-level tripwire like the rest of this hook."""
+    cmd = cmd.replace("\\\n", "")   # the shell joins a line ending in a backslash (#732)
     segs: list[tuple[str, str]] = []
     cur: list[str] = []
     sep = ""
-    pending: list[str] = []
-    quote = ""
+    pending: list[tuple[str, bool]] = []          # (delimiter, quoted)
+    quote = ""                                    # '"', "'" or "$'"
     i, n = 0, len(cmd)
 
     def flush(next_sep: str) -> None:
@@ -653,19 +944,25 @@ def _segments(cmd: str) -> list[tuple[str, str]]:
     while i < n:
         ch = cmd[i]
         if quote:
-            if ch == "\\" and quote == '"' and i + 1 < n:
+            if ch == "\\" and quote in ('"', "$'") and i + 1 < n:
                 cur.append(cmd[i:i + 2]); i += 2; continue
-            if ch == quote:
+            if ch == quote[-1]:
                 quote = ""
             cur.append(ch); i += 1; continue
+        if cmd.startswith("$'", i):
+            quote = "$'"; cur.append("$'"); i += 2; continue
         if ch in "'\"":
             quote = ch; cur.append(ch); i += 1; continue
         if ch == "\\" and i + 1 < n:
             cur.append(cmd[i:i + 2]); i += 2; continue
+        if ch == "#" and (i == 0 or cmd[i - 1] in " \t\n;|&("):
+            end = cmd.find("\n", i)
+            i = n if end < 0 else end
+            continue
         if cmd.startswith("<<", i) and not cmd.startswith("<<<", i):
             m = _HEREDOC.match(cmd, i)
             if m:
-                pending.append(m.group(2))
+                pending.append((m.group(2), bool(m.group(1))))
                 cur.append(m.group(0)); i = m.end(); continue
         two = cmd[i:i + 2]
         if two in ("||", "&&"):
@@ -673,26 +970,38 @@ def _segments(cmd: str) -> list[tuple[str, str]]:
         if ch in ";|":
             flush(ch); i += 1; continue
         if ch == "\n":
+            runs: list[str] = []
             if pending:
+                delim, quoted = pending[0]
                 body_start, body = i + 1, []
                 lines = cmd[body_start:].split("\n")
                 consumed = 0
                 for line in lines:
                     consumed += len(line) + 1
-                    if line.strip() == pending[0]:
+                    if line.strip() == delim:
                         break
                     body.append(line)
                 seg_text = "".join(cur)
-                if _INTERPRETER.search(seg_text):
+                # xargs and parallel turn the body's lines into file names (#732).
+                # So does a shell loop's `done <<EOF`: `while read f` reads each line (#743).
+                if (_INTERPRETER.search(seg_text) or _ARGS_FROM_INPUT.search(seg_text)
+                        or (_LOOP_INPUT.match(seg_text) and _loop_reads(segs))):
                     cur.append(" " + "\n".join(body))
+                elif not quoted:
+                    runs = _substitutions("\n".join(body))
                 pending.clear()
                 i = body_start + consumed
             else:
                 i += 1
-            flush("\n"); continue
+            flush("\n")
+            for run in runs:
+                segs.extend(_segments(run))
+            continue
         cur.append(ch); i += 1
     if cur or not segs:
         flush("")
+    if quote:
+        segs.extend(("", piece) for piece in _PLAIN_SPLIT.split(cmd))
     return segs
 
 
@@ -713,7 +1022,9 @@ def zone2_read(cmd: str, raw_re: re.Pattern, zone2_re: re.Pattern):
         `done < <path>`) with a read of a `$var` elsewhere in the command;
       - a path piped into `xargs <read verb>`.
     """
-    segs = _segments(cmd)
+    # Only a part that runs a toolkit script is exempt (#738): it reads these files
+    # in-process (grader_reidentify) and never shows them.
+    segs = [(sep, t) for sep, t in _segments(cmd) if not _is_tool_run(t)]
     bound = next((zone2_re.search(t) for _, t in segs
                   if zone2_re.search(t) and _BINDING.search(t)), None)
     path_upstream = False
@@ -732,12 +1043,6 @@ def zone2_read(cmd: str, raw_re: re.Pattern, zone2_re: re.Pattern):
         if path_m:
             path_upstream = path_m
     return None
-
-
-def _runs_toolkit(cmd: str) -> bool:
-    """The command runs a toolkit script — with or without a leading slash, so
-    `python lib/tools/x.py` is treated like `./lib/tools/x.py` (#334)."""
-    return bool(re.search(r"(?:^|[\s\"'/])lib/tools/", cmd.replace("\\", "/")))
 
 
 # A `*.py` token in a shell command — `python push.py`, `uv run … x.py`. The `\b`
@@ -802,6 +1107,85 @@ _TOKEN_FILE_DENIAL = (
 )
 
 
+_AUTOMATIC_SWITCH = "canvas-toolbox-automatic"
+_AUTOMATIC_SWITCH_DENIAL = (
+    "Blocked: automatic mode is turned on or off only through its own tool, and turning "
+    "it on is the instructor's click. Ask them whether they want it on; if they do, run "
+    "automatic_mode.py --on (it asks them).")
+
+
+# Commands that only read or search (#784, found live: a search for the switch tool was
+# refused as a switch write). The guard lists what may pass, never what may not: a list
+# of bad forms was walked around at once in review (xargs, -m, runpy, editing the tool).
+_READ_ONLY_VERBS = {"rg", "grep", "egrep", "fgrep", "cat", "head", "tail", "ls", "wc",
+                    "file", "stat", "nl", "sed", "find"}
+
+
+# Output thrown away or merged, never written to a file: what an AI adds to almost any
+# command (seen refused live in Codex, #798).
+_HARMLESS_REDIRECT = re.compile(r"(?<=\s)(?:[12&]?>\s*/dev/null|2>&1)(?=\s|$)")
+
+
+def _only_reads(text: str) -> bool:
+    """Every piece of the command (split on ; & | and newlines) only reads: a read verb,
+    no redirection but to /dev/null, no substitution or in-place edit."""
+    text = _HARMLESS_REDIRECT.sub("", text)
+    if re.search(r"[<>`]|\$\(", text):
+        return False
+    for piece in re.split(r"[;&|\n]+", text):
+        words = piece.split()
+        if not words:
+            continue
+        verb = words[0]
+        if verb not in _READ_ONLY_VERBS:
+            return False
+        # sed only as a plain line-range print (its w and e commands write and run)
+        if verb == "sed" and not (len(words) >= 3 and words[1] == "-n" and
+                                  re.fullmatch(r"""(['"]?)\d+(?:,(?:\d+|\$))?p\1""", words[2])):
+            return False
+        if verb == "find" and any(w.startswith(("-exec", "-ok", "-delete", "-fprint", "-fls"))
+                                  for w in words):
+            return False
+        if verb == "rg" and any(w.startswith("--pre") for w in words):  # runs a program
+            return False
+    return True
+
+
+# The switch tool and Codex's hook: editing either is a way around the switch (#817).
+_SWITCH_GUARD_FILES = ("automatic_mode.py", "automatic_codex.py")
+# The files a Codex patch adds, changes, deletes or moves to.
+_PATCH_FILE = re.compile(r"^[ \t]*\*\*\* (?:(?:Add|Update|Delete) File|Move to): *(.+?)\s*$",
+                         re.M)
+
+
+def _touches_switch(text: str, tool_name: str) -> bool:
+    """A write aimed at the automatic-mode switch other than the tool's own run (#783):
+    its file named outright or in pieces, a file in .git/ about it, its functions
+    called from improvised code, or the switch tool or Codex's hook edited (#817).
+    For a file tool, `text` is the file's path or a Codex patch."""
+    low = text.lower()
+    # Glued from pieces ('auto'+'matic', os.path.join, ''.join): read without the glue.
+    # Only the glue goes, never plain spaces or line breaks, or prose like
+    # "canvas-toolbox - automatic mode" would read as the switch's name (review, #817).
+    glued = re.sub(r"['\"`\\]", "", re.sub(r"\s*[+,]\s*", "", low))
+    if any(k in low or k in glued
+           for k in (_AUTOMATIC_SWITCH, "automatic.json", "canvas-toolbox-auto")):
+        return True
+    if tool_name != "Bash":
+        for path in _PATCH_FILE.findall(text) or [text]:
+            path = path.lower().replace("\\", "/")
+            if path.rsplit("/", 1)[-1] in _SWITCH_GUARD_FILES or (
+                    ".git" in path and "automatic" in path):
+                return True
+        return False
+    if any(f in low or f in glued for f in ("automatic_mode", "automatic_codex")):
+        if re.fullmatch(r"[^;&|<>()$`\n]*automatic_mode\.py\s+--(?:on|off|status|help|version)"
+                        r"(?:\s+2>(?:&1|\s*/dev/null))?\s*", text):
+            return False
+        return not _only_reads(text)
+    return ".git" in low and "automatic" in low
+
+
 def evaluate(tool_name: str, tool_input: dict) -> str | None:
     """Return a denial reason if the tool call must be blocked, else None.
 
@@ -809,13 +1193,19 @@ def evaluate(tool_name: str, tool_input: dict) -> str | None:
     """
     tool_input = tool_input or {}
 
+    # #783: the automatic-mode switch is the instructor's click, never the agent's write.
+    touched = (tool_input.get("command") if tool_name == "Bash"
+               else (tool_input.get("file_path") or tool_input.get("notebook_path"))
+               if tool_name in ("Write", "Edit", "MultiEdit", "NotebookEdit")
+               else None)
+    if touched and _touches_switch(str(touched), tool_name):
+        return _AUTOMATIC_SWITCH_DENIAL
+
     if tool_name == "Bash":
         cmd = tool_input.get("command", "") or ""
-        # The token file is checked first, part by part, before the toolkit exemption.
+        # The token file is checked first, part by part.
         if token_file_read(cmd):
             return _TOKEN_FILE_DENIAL
-        if _TOOLS_PATH.search(cmd):
-            return None  # invoking the sanctioned tools is the safe path
         if _WRITE_VERB.search(cmd) and _CANVAS_CTX.search(cmd):
             return _redirect("a direct Canvas grade write in a shell command")
         # FERPA Zone-2 (#270): block a RAW read/display of a name-bearing file in a
@@ -830,8 +1220,7 @@ def evaluate(tool_name: str, tool_input: dict) -> str | None:
         # printed into a transcript is exposed even if the transcript is private,
         # and this fires on the python `open()`/`.read_text()` forms too, which is
         # how it actually gets leaked in practice (a script that prints a file).
-        if (not _runs_toolkit(cmd)
-                and _credential_leak(cmd, _CRED_SHELL)):
+        if _credential_leak(cmd, _CRED_SHELL):
             return (
                 "⛔ Canvas credential file — never cat/head/print it. It holds an API "
                 "token; anything displayed here is in the transcript for good, and a "
@@ -839,7 +1228,7 @@ def evaluate(tool_name: str, tool_input: dict) -> str | None:
                 "via _env_loader.load_env() and never surface the value. To see WHICH "
                 "keys are set without values: grep -o '^[A-Z_]*=' <file>"
             )
-        hit = None if _runs_toolkit(cmd) else zone2_read(cmd, _RAW_READ, _FERPA_FILE)
+        hit = zone2_read(cmd, _RAW_READ, _FERPA_FILE)
         if hit:
             read_m, file_m = hit
             return (
@@ -901,6 +1290,7 @@ def evaluate(tool_name: str, tool_input: dict) -> str | None:
             where += " " + str(tool_input.get("pattern") or "")
         where = where.replace("\\", "/")
         if (_TOKEN_DIR.search(where) or _TOKEN_FILE.search(where)
+                or _is_token_file(str(tool_input.get("path") or ""))
                 or (tool_name == "Grep" and _HOME_ROOT.search(" " + where.strip()))):
             return _TOKEN_FILE_DENIAL
         return None
@@ -908,7 +1298,7 @@ def evaluate(tool_name: str, tool_input: dict) -> str | None:
     if tool_name == "Read":
         path = re.sub(r"/(?:\./)+", "/", re.sub(r"/{2,}", "/",
                       (tool_input.get("file_path", "") or "").replace("\\", "/")))
-        if _CRED_READ.search(path):
+        if _CRED_READ.search(path) or _is_token_file(tool_input.get("file_path", "") or ""):
             return _TOKEN_FILE_DENIAL
         if _FERPA_PATH.search(path):
             return (
@@ -1062,10 +1452,75 @@ def _checkpoint_reason(kind: str, cmd: str) -> str:
 _WRITE_FLAG = re.compile(r"--update\b|--push\b")
 
 
+# Text that is only written down (#779): a commit message, a tag or note, an issue or
+# PR title, body or comment. The test is strict and fails closed: the WHOLE command
+# must be git commit/tag/notes or gh pr/issue create/edit/comment/review (after an
+# optional `cd <folder> &&`), each word plain or quoted text the shell runs nothing in,
+# and at most one heredoc body that ends the command. Anything else (a single `&`, a
+# substitution, an escaped quote, `$'…'`, a pipe, a redirect, a line after the heredoc)
+# is checked as before. A first version that read what it couldn't parse as text let
+# real runs through (review, #779).
+_TEXT_TOKEN = re.compile(r"""[ \t]+|&&|'[^']*'|"[^"$`\\]*"|[^\s'"\\;&|<>()$`]+""")
+_TEXT_HEREDOC = re.compile(r"""<<(-?)[ \t]*(?:'(\w+)'|"(\w+)"|(\w+))[ \t]*$""")
+
+
+def _records_only(words: list[str]) -> bool:
+    if words[:1] == ["git"]:
+        rest = words[1:]
+        if rest[:1] == ["-C"]:
+            rest = rest[2:]
+        return rest[:1] in (["commit"], ["tag"], ["notes"])
+    return (len(words) >= 3 and words[0] == "gh" and words[1] in ("pr", "issue")
+            and words[2] in ("create", "edit", "comment", "review"))
+
+
+def _only_records_text(cmd: str) -> bool:
+    """Whether this command only writes text down with git or gh, so a grading step or
+    a Canvas change it mentions is not one (#779). Strict: see the note above."""
+    head, _, rest = cmd.partition("\n")
+    heredoc = _TEXT_HEREDOC.search(head)
+    if heredoc:
+        delim = heredoc.group(2) or heredoc.group(3) or heredoc.group(4)
+        lines = [ln.lstrip("\t") if heredoc.group(1) else ln for ln in rest.split("\n")]
+        if delim not in lines:
+            return False
+        end = lines.index(delim)
+        if any(ln.strip() for ln in lines[end + 1:]):
+            return False                          # something runs after the heredoc
+        if heredoc.group(4) and re.search(r"[$`\\]", "\n".join(lines[:end])):
+            return False                          # an unquoted heredoc runs $(…) and `…`
+        head = head[:heredoc.start()]
+    elif rest.strip():
+        return False
+    pieces: list[list[str]] = [[]]
+    word, i = "", 0
+    while i < len(head):
+        m = _TEXT_TOKEN.match(head, i)
+        if not m:
+            return False
+        tok, i = m.group(0), m.end()
+        if tok == "&&" or tok.isspace():
+            if word:
+                pieces[-1].append(word)
+                word = ""
+            if tok == "&&":
+                pieces.append([])
+        else:
+            word += tok
+    if word:
+        pieces[-1].append(word)
+    if not pieces[-1] or not _records_only(pieces[-1]):
+        return False
+    return all(_records_only(ws) or (len(ws) == 2 and ws[0] == "cd") for ws in pieces[:-1])
+
+
 def _grader_push_checkpoint(cmd: str) -> str | None:
     """Return 'push', 'review', 'correct' or 'release' if this command is a human-checkpoint
     moment, else None. --update (or --push) wins if both flags are present. 'release' is
-    grader_post_policy --release --apply (a dry run posts nothing)."""
+    grader_post_policy --release --apply (a dry run posts nothing). Text that is only
+    written down (a commit message, a PR body) is no checkpoint (#779)."""
+    if _only_records_text(cmd):
+        return None
     if "grader_post_policy" in cmd:
         if not re.search(r"--apply\b", cmd):
             return None                              # a preview changes nothing
@@ -1103,11 +1558,12 @@ _U = ("--update", "--push")
 CANVAS_WRITERS = {
     "apply_sas_accommodations.py": ("--apply",), "blueprint_orphan_pages.py": ("--apply",),
     "blueprint_sync.py": _U, "canvas_quiz_questions.py": _U + ("--clear",),
-    "canvas_shell_create.py": ("--apply",),
+    "canvas_shell_create.py": ("--apply",), "cb_snapshot.py": (),
     "canvas_sync.py": ("--apply",) + _U + ("--upload", "--set-todo-dates"),
     "clo_catalog_import.py": ("--write",), "course_homepage_build.py": ("--apply",),
     "course_mirror.py": _U, "course_quality_check.py": ("--fix",),
     "exempt_by_date.py": ("--apply",), "export_imscc.py": (),
+    "fix_group_override_recalc.py": (),
     "grader_audit_workflow.py": ("--fix",), "grader_correct.py": _U,
     "grader_letter_comments.py": _U, "grader_post_policy.py": ("--apply",),
     "grader_push_comments.py": _U, "grader_quiz_clear_pending.py": ("--apply",),
@@ -1122,16 +1578,35 @@ CANVAS_WRITERS = {
     "student_late_accommodation.py": ("--apply",), "student_quiz_time_extension.py": ("--apply",),
     "submit_on_behalf.py": ("--apply",), "sync_to_new.py": ("--apply",),
 }
+# A tool that writes on every run except with one of these flags: that run only
+# previews, so it doesn't ask.
+PREVIEW_FLAGS = {"fix_group_override_recalc.py": ("--dry-run",)}
+
+# A preview flag turns the prompt OFF, so it counts only where the shell surely
+# passes it to the tool: not after a comment (#), a background & or a substitution.
+_NOT_SURELY_PASSED = re.compile(r"[#&`]|\$\(")
+
+
+def _is_preview(name: str, seg: str) -> bool:
+    return (not _NOT_SURELY_PASSED.search(seg)
+            and any(_flag(seg, f)[0] for f in PREVIEW_FLAGS.get(name, ())))
+
+
+# Tools that change something outside Canvas and this computer (effect:
+# external_write in the agent packages), with the flags that make them do it.
+OUTSIDE_WRITERS = {"github_actions_setup.py": ("--apply",)}
 _TOOL_RUN = re.compile(r"(?:^|[\s\"'/])lib/tools/([\w-]+\.py)\b")
 
 
 def _flag(seg: str, flag: str) -> tuple[bool, str | None]:
-    """(given, value) for a flag the way argparse takes it: the full name, a prefix of
-    4+ characters (`--und` for `--undo`), or `--flag=value` (#610 review)."""
-    toks = seg.split()
+    """(given, value) for a flag the way argparse takes it: the full name, any prefix
+    (`--und` for `--undo`, `--a` for `--apply`: argparse takes a prefix that names one
+    flag and refuses one that could name two), or `--flag=value` (#610 review). A
+    quote around a word is the shell's (`bash -c '… --apply'`), not the flag's (#779)."""
+    toks = [t.strip("'\"") for t in seg.split()]
     for i, t in enumerate(toks):
         name, _, val = t.partition("=")
-        if name.startswith("--") and len(name) >= 4 and flag.startswith(name):
+        if name.startswith("--") and len(name) >= 3 and flag.startswith(name):
             if not val and i + 1 < len(toks) and not toks[i + 1].startswith("--"):
                 val = toks[i + 1]
             return True, val or None
@@ -1142,7 +1617,7 @@ def _on(a: str | None) -> str:
     return f" on {a}" if a else ""
 
 
-def _accommodation_sentence(name: str, seg: str, a: str | None, c: str) -> str | None:
+def _accommodation_sentence(name: str, seg: str, a: str | None, c: str) -> tuple[str, str] | None:
     """What an accommodation run changes, for one student, never named, and when they
     see it (#610). Built from the flags the run actually uses."""
     def given(f):
@@ -1178,6 +1653,10 @@ def _accommodation_sentence(name: str, seg: str, a: str | None, c: str) -> str |
                     f"in {c}.", "They see the new dates right away.")
         return (f"Let one student submit late{_on(a)} in {c}.",
                 "They can submit after the due date right away; the work still shows as late.")
+    if name == "fix_group_override_recalc.py":
+        who = "one group's" if given("--group-id") else "one student's"
+        return (f"Re-save {who} date overrides in {c} so Canvas applies them.",
+                "The dates stay the same; Canvas starts applying them right away.")
     if name == "exempt_by_date.py":
         if given("--undo"):
             return (f"Take back all of one student's excused assignments in {c}.",
@@ -1256,6 +1735,11 @@ def _content_sentence(name: str, seg: str, c: str) -> tuple[str, str] | None:
                 "Students don't see outcomes on their own.")
     if name == "export_imscc.py":
         return (f"Export {c} from Canvas as a package file.", "Nothing in the course changes.")
+    if name == "cb_snapshot.py":
+        out = _flag(seg, "--output-dir")[1]
+        where = f"is saved in {out}" if out else "stays in the course folder"
+        return (f"Save a snapshot of {c}: Canvas exports the course, and the zip {where}.",
+                "Nothing in the course changes.")
     return None
 
 
@@ -1366,17 +1850,25 @@ def canvas_write_ask(cmd: str) -> str | None:
     `--app` for `--apply`); so does `--flag=value`. The prompt says in plain words
     what changes, where, and when students see it (#610): a tool family's own
     sentence, else one naming the course. No tool or flag names, no issue numbers.
-    A chained command lists every change."""
+    A chained command lists every change. Text that is only written down (a commit
+    message, a PR body) changes nothing (#779)."""
+    if _only_records_text(cmd):
+        return None
     parts = []
     for seg in re.split(r"\|\||&&|[;|\n]", cmd.replace("\\", "/")):
         m = _TOOL_RUN.search(seg)
         if not m or m.group(1) not in CANVAS_WRITERS:
             continue
         name, flags = m.group(1), CANVAS_WRITERS[m.group(1)]
-        used = [t.split("=", 1)[0] for t in seg.split() if t.startswith("--")]
+        # A quote around the flag (`bash -c '… --update'`) is the shell's, not the
+        # flag's: without stripping it, that run asked nothing (review, #779).
+        used = [t.strip("'\"").split("=", 1)[0] for t in seg.split()
+                if t.strip("'\"").startswith("--")]
         hit = next((f for f in flags for t in used
-                    if t == f or (len(t) >= 4 and f.startswith(t))), None)
+                    if t == f or (len(t) >= 3 and f.startswith(t))), None)
         if flags and not hit:
+            continue
+        if _is_preview(name, seg):
             continue
         parts.append(_write_part(name, seg))
     if not parts:
@@ -1393,6 +1885,34 @@ def canvas_write_ask(cmd: str) -> str | None:
             "Allow makes them all; Deny changes nothing.")
 
 
+def outside_write_ask(cmd: str) -> str | None:
+    """A permission-prompt reason when a command runs a tool that changes something
+    outside Canvas and this computer (OUTSIDE_WRITERS) with the flag that does it."""
+    for seg in re.split(r"\|\||&&|[;|\n]", cmd.replace("\\", "/")):
+        m = _TOOL_RUN.search(seg)
+        if not m or m.group(1) not in OUTSIDE_WRITERS:
+            continue
+        if any(_flag(seg, f)[0] for f in OUTSIDE_WRITERS[m.group(1)]):
+            return ("Copy this course's Canvas connection settings, including your Canvas "
+                    "token, into the course's GitHub repository settings, so scheduled "
+                    "peer-review pairing can run there.\nAllow saves them in GitHub; "
+                    "Deny changes nothing.")
+    return None
+
+
+_AUTOMATIC_ON = re.compile(r"automatic_mode(?:\.py)?\b.*--on\b")
+
+
+def automatic_on_ask(cmd: str) -> str | None:
+    """#783: turning automatic mode on is the instructor's click, with what it means."""
+    if not _AUTOMATIC_ON.search(cmd.replace("\\", "/")):
+        return None
+    return ("Turn on automatic mode for this course. Once you say yes in chat to a change "
+            "the AI describes, it reaches Canvas without this click, one change per "
+            "message. AI-drafted grades and comments still ask, and so does anything "
+            "outside Canvas.\nAllow turns it on; Deny keeps every change asking.")
+
+
 def ask_reason(tool_name: str, tool_input: dict) -> str | None:
     """Return a permission-prompt reason if this call is an AI-drafted grade checkpoint
     (review attestation or push) the instructor must click, else None. Pure function —
@@ -1405,7 +1925,132 @@ def ask_reason(tool_name: str, tool_input: dict) -> str | None:
     kind = _grader_push_checkpoint(cmd)
     if kind:
         return _checkpoint_reason(kind, cmd)
-    return canvas_write_ask(cmd) or remember_ask(cmd)
+    asks = [r for r in (canvas_write_ask(cmd), outside_write_ask(cmd)) if r]
+    return "\n\n".join(asks) if asks else (remember_ask(cmd) or automatic_on_ask(cmd))
+
+
+# ---------------------------------------------------------------------------
+# Automatic mode (#783, ADR-002). When the instructor has turned it on for this course,
+# one change to Canvas they authored runs without a click per instructor message. It
+# never covers AI-drafted grades and comments, a change outside Canvas, the switch
+# itself, or anything the hook can't check: those keep their prompt.
+# ---------------------------------------------------------------------------
+
+_GRADER_PUSH = re.compile(r"grader_push(?![\w])")
+
+
+def _pieces(cmd: str) -> list[str]:
+    return [p for p in re.split(r"\|\||&&|[;|\n]", cmd) if p.strip()]
+
+
+def _canvas_changes(cmd: str) -> int:
+    """How many pieces of this command change Canvas (a preview doesn't, nor text
+    that is only written down, #779)."""
+    if _only_records_text(cmd):
+        return 0
+    return sum(1 for p in _pieces(cmd) if _grader_push_checkpoint(p) or canvas_write_ask(p))
+
+
+# Only one plain run of one tool can be allowed: nothing the shell could turn into a
+# second command or a loop, anywhere in it (even inside quotes).
+_SHELL_ANYTHING = re.compile(r"[;&|<>()$`\n\r\\]")
+_LEAD_WORDS = {"uv", "run", "python", "python3", "py", "--no-sync", "--frozen",
+               "--locked", "--offline", "-q", "--quiet", "--project"}
+# Never allowed without the click: AI-drafted grades and comments, a change outside
+# Canvas, and the switches the instructor decides. Admin fork: a change across several
+# courses always asks too.
+_NEVER_AUTOMATIC = {"grader_push.py", "grader_push_comments.py", "github_actions_setup.py",
+                    "automatic_mode.py", "allow_learning.py", "multi_course_change.py"}
+
+
+def _single_tool_run(cmd: str) -> str | None:
+    """The tool's file name when the command is exactly one plain run of one toolkit
+    tool (`[uv run [options]] python <path>/lib/tools/<tool>.py args`), else None."""
+    if _SHELL_ANYTHING.search(cmd) or cmd.count("lib/tools/") != 1:
+        return None
+    try:
+        words = shlex.split(cmd)
+    except ValueError:
+        return None
+    for i, w in enumerate(words):
+        m = re.fullmatch(r"(?:[\w.-]+/)*lib/tools/([\w-]+\.py)", w)
+        if m:
+            lead = words[:i]
+            if any(x not in _LEAD_WORDS and not x.startswith("--project=")
+                   and not (j and lead[j - 1] == "--project") for j, x in enumerate(lead)):
+                return None
+            return m.group(1)
+    return None
+
+
+def _human_turn(transcript_path: str | None) -> tuple[list, bool] | None:
+    """(tool calls since the instructor's last own message, whether the automatic-mode
+    notice has shown up in a tool result this session), or None when the transcript
+    can't be read or doesn't mark who wrote each message. Only an entry Claude Code
+    marks as the human's starts a turn: a sub-agent's report, a reminder or a summary
+    never does (#783)."""
+    if not transcript_path:
+        return None
+    calls: list = []
+    marked = noticed = False
+    try:
+        with open(transcript_path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(entry, dict):
+                    continue
+                origin = entry.get("origin")
+                if isinstance(origin, dict) and origin.get("kind"):
+                    marked = True
+                if entry.get("type") == "user":
+                    if (isinstance(origin, dict) and origin.get("kind") == "human"
+                            and _is_instructor_message(entry)):
+                        calls = []
+                    elif "automatic mode is on for this course" in line:
+                        noticed = True
+                elif entry.get("type") == "assistant":
+                    for b in (entry.get("message") or {}).get("content") or []:
+                        if isinstance(b, dict) and b.get("type") == "tool_use":
+                            calls.append((b.get("name"), b.get("input") or {}))
+    except OSError:
+        return None
+    return (calls, noticed) if marked else None
+
+
+def automatic_allow(tool_name: str, tool_input: dict, transcript_path: str | None,
+                    root: Path | None) -> str | None:
+    """The reason to allow this call without a click, or None to keep the prompt.
+    Fails closed: anything it can't be sure of keeps the prompt."""
+    if tool_name != "Bash":
+        return None
+    cmd = (tool_input or {}).get("command", "") or ""
+    tool = _single_tool_run(cmd)
+    if not tool or tool in _NEVER_AUTOMATIC or _canvas_changes(cmd) != 1:
+        return None
+    try:
+        from automatic_mode import is_on
+    except ImportError:
+        return None
+    if not is_on(root):
+        return None
+    turn = _human_turn(transcript_path)
+    if turn is None:
+        return None
+    calls, noticed = turn
+    if not noticed:
+        return None  # the session hasn't heard automatic mode is on yet: this one asks
+    if calls and calls[-1][0] == "Bash" and (calls[-1][1] or {}).get("command") == cmd:
+        calls = calls[:-1]  # this call, if Claude Code wrote it down before asking us
+    for name, given in calls:
+        if name not in ("Bash", "Read", "Grep", "Glob", "Write", "Edit", "TodoWrite"):
+            return None  # a sub-agent or other tool could have changed Canvas: ask
+        if name == "Bash" and _canvas_changes((given or {}).get("command", "") or ""):
+            return None  # a second change since the instructor's last message: ask
+    return ("Allowed by automatic mode: the one change to Canvas since your last message. "
+            "Say \"turn off automatic mode\" to have every change ask again.")
 
 
 # ---------------------------------------------------------------------------
@@ -1514,7 +2159,8 @@ def sequence_refusal(tool_name: str, tool_input: dict, transcript_path: str | No
         return None
     cmd = (tool_input or {}).get("command", "") or ""
     pieces = [p for p in re.split(r"\|\||&&|[;|\n]", cmd) if p.strip()]
-    if not any(_grader_push_checkpoint(p) or _COMMENT_SEND.search(p) for p in pieces):
+    if _only_records_text(cmd) or not any(
+            _grader_push_checkpoint(p) or _COMMENT_SEND.search(p) for p in pieces):
         return None
     calls = list(_turn_calls(transcript_path) or [])
     for piece in pieces:
@@ -1626,6 +2272,15 @@ _CHECK_FAILED = ("Something went wrong while I was checking this step, so I'm as
                  "instead.\nAllow only if you know what this step does; Deny changes nothing.")
 
 
+def _emit_allow(reason: str) -> None:
+    """Automatic mode (#783): allow this call without the prompt, saying why."""
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "permissionDecisionReason": reason,
+    }}))
+
+
 def _emit_ask(reason: str) -> None:
     """Print the PreToolUse JSON that forces Claude Code to prompt the instructor
     (permissionDecision 'ask'). Exit 0 accompanies it — stdout JSON drives the
@@ -1670,7 +2325,17 @@ def main() -> int:
     except Exception:  # noqa: BLE001 — a bug in the check asks, never passes (#648)
         ask = _CHECK_FAILED
     if ask:
-        _emit_ask(ask)
+        allow = None
+        if ask != _CHECK_FAILED:
+            try:
+                allow = automatic_allow(tool_name, tool_input, data.get("transcript_path"),
+                                        _course_root())
+            except Exception:  # noqa: BLE001 — a bug here keeps the prompt (#783)
+                allow = None
+        if allow:
+            _emit_allow(allow)
+        else:
+            _emit_ask(ask)
     return 0
 
 

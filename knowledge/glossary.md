@@ -107,6 +107,10 @@ The local course files; Canvas is the target they sync to, never the reverse.
 The local copy of something in Canvas (a course's content, a gradebook, a quiz), kept as files.
 _Avoid_: Snapshot, export, backup
 
+**Course snapshot**:
+One dated zip of a course at a moment: Canvas's own export of the course plus the mirror, saved in the course folder's `snapshots/` folder, which git ignores. It never holds local-only files. The mirror itself is not a snapshot.
+_Avoid_: Backup, archive, export (for the zip)
+
 **Refresh from Canvas**:
 Bringing the mirror up to date with what is in Canvas now. The tools' flag for it is `--pull`.
 _Avoid_: Pull (in prose), download, fetch
@@ -140,6 +144,10 @@ _Avoid_: Old quiz, legacy quiz
 
 The words for how every tool that changes Canvas checks first, asks, and says what happened.
 
+**Update reminder**:
+The AI's question, at a natural break in the work or at the start of a session, whether to update Canvas with course changes waiting in the course folder, naming them. "Not yet" quiets it until more changes arrive; "stop reminding me" turns it off for that course. A reminder, not a gate: the update still asks as usual.
+_Avoid_: Sync reminder, push reminder, nag
+
 **Preview**:
 What a tool that changes Canvas does unless told to make the change: it shows what would change, and changes nothing.
 _Avoid_: Dry run
@@ -153,12 +161,24 @@ The option that makes a tool change Canvas instead of previewing: usually `--upd
 _Avoid_: Write gate
 
 **Permission prompt**:
-What a run that changes Canvas waits on: in Claude Code, a prompt only the instructor can click; in any other AI tool, a plain yes in chat after being told what will change. It says in plain words what will change, where, and when students see it. Two never come in the same turn.
+What a run that changes Canvas, or changes something outside Canvas and this computer, waits on: in Claude Code, a prompt only the instructor can click; in Codex, a prompt the course's ask rules raise; in any other AI tool, a plain yes in chat after being told what will change. With automatic mode on, a change the instructor authored skips the click, one per turn. It says in plain words what will change, where, and when students see it. Two never come in the same turn.
 _Avoid_: Pop-up, guardian ask, grade update gate
+
+**Automatic mode**:
+A per-course switch the instructor turns on with a permission prompt: a change to Canvas they said yes to in chat then runs without the click, one per turn. AI-drafted grades and comments, changes outside Canvas, and a second change in the same turn still ask (in Codex, a second change is blocked with a note to ask in chat, since Codex's hooks can't ask).
+_Avoid_: Auto mode (that's Claude Code's own setting), auto-approve, YOLO mode
+
+**Ask rules**:
+The Codex rules a toolkit update writes into a course folder that uses Codex (`.codex/rules/canvas-toolbox-asks.rules`), one for every tool that changes Canvas or something outside it, so each run of one waits on a permission prompt even after an "always approve". Rewritten whole by each toolkit update and by turning automatic mode on or off; while it's on (and Codex runs its hook), the tools it covers get allow rules instead, which run them outside Codex's sandbox without asking, limited by the hook to one change per message. Otherwise the opposite of allow rules.
+_Avoid_: Prompt rules, Codex guard
+
+**Change outside Canvas**:
+A run that changes something that isn't Canvas or this computer, such as copying the course's Canvas connection settings into its GitHub repository settings. Declared `external_write` in an agent package; it always waits on a permission prompt, even with automatic mode on.
+_Avoid_: Outside-service write, external write (in prose)
 
 **Turn**:
 Everything the AI does between two of the instructor's messages. Showing the review, confirming the review and updating grades in Canvas each need their own turn, so each comes after the instructor has read and replied.
-_Avoid_: Step (for this), round
+_Avoid_: Step (for this), round (for a turn)
 
 **No answer**:
 Canvas not replying at all: a dropped connection or a timeout. The change may or may not have landed.
@@ -354,6 +374,18 @@ _Avoid_: Criterion scores, rubric assessment (Canvas's API name)
 A learning goal tracked across assignments through rubrics.
 _Avoid_: Objective, competency (unless the course names it so)
 
+**Course outcome**:
+One of the learning outcomes a course states for itself, in Canvas's outcomes or its syllabus. Also called a CLO (course learning outcome); say the words to instructors, with the acronym in brackets the first time.
+_Avoid_: CLO (alone), course objective
+
+**Institutional outcome**:
+One of the learning outcomes an institution expects its courses to serve. Also called an ILO (institutional learning outcome). A course keeps its institution's in `OUTCOMES.md` at its root, with links from the course outcomes that serve each; only links the instructor confirmed count.
+_Avoid_: ILO (alone), university outcome, kind of outcome (that's a keyword category)
+
+**Kind of outcome**:
+A category of learning outcome an institution expects its courses to address, such as character and values, or learning how to learn. The course lists its kinds in `outcome_kinds.json` in the course folder; the toolkit has no built-in list.
+_Avoid_: Outcome type, outcome category
+
 **Display grade as**:
 How an assignment's grade appears: points, percentage, letter grade, complete/incomplete, or GPA scale.
 _Avoid_: Grading type, grade format
@@ -414,11 +446,19 @@ _Avoid_: Code review (alone), approval
 One thing a reviewer reports, tied to a rule or a spec line; a lead to check, not a verdict.
 _Avoid_: Finding (that's an audit's), comment (that's Canvas's), issue
 
+**UX reviewer**:
+A reviewer in a fresh context for a change to anything a person sees. It opens each changed view and state, at the sizes and themes the project documents, before it gives a verdict; a read of the code alone is not a UX review.
+_Avoid_: Design review, QA (alone)
+
 ### Toolkit and installation
 
 **Toolkit**:
 canvas-toolbox itself: the shared tools, skills, and constitution every course folder runs.
 _Avoid_: Toolbox (in prose), framework, library
+
+**Setup**:
+Getting a folder ready to use the toolkit (`cb_init.py`): installs what it runs on, writes the course's settings, checks the Canvas token, and refreshes the course from Canvas. Started with `bin/cb-init` (Mac/Linux) or `bin/cb-init.cmd` (Windows), which install uv first on a new computer. Safe to run again.
+_Avoid_: Launcher, installer (that's uv's)
 
 **Toolkit update**:
 Bringing a course folder's toolkit to its newest version.
@@ -429,11 +469,15 @@ One course's own folder (a git repository underneath): one course, one folder, o
 _Avoid_: Course repo, consumer repo, consumer
 
 **Flat layout**:
-The current install shape, where the toolkit's files live directly in the course folder.
+The older install shape, where the toolkit's files are copied directly into the course folder from a pristine clone. Still works and updates the same way; a layout move takes it to nested.
 
 **Nested layout**:
-The older install shape, where the toolkit is a visible subfolder of the course folder.
+The default install shape for a new course folder, where the toolkit is a visible subfolder of the course folder (`canvas-toolbox/`), and the course folder's AGENTS.md holds a copy of the constitution, then the course's own section, so any AI tool opened there loads the rules.
 _Avoid_: Legacy mode
+
+**Layout move**:
+Switching a course folder from one layout to the other: flat to nested (`migrate_flat_to_nested.py`) or nested to flat (`migrate_nested_to_flat.py`). Optional; both layouts keep working. A preview first, then the change on the instructor's yes.
+_Avoid_: Upgrade, conversion
 
 **Update ping**:
 The anonymous note an update sends the toolkit's maintainer when a course folder's toolkit version changes: the old and new version, Mac/Windows/Linux, flat or nested, and the computer ID. Sent only after the instructor says yes, once per computer (`cb_update_pings.py`); never names, courses or students.
@@ -455,12 +499,20 @@ _Avoid_: Payload list, file list
 A named bundle of toolkit capability (course design, grading, student support) with a declared list of what it can do.
 _Avoid_: Plugin, module
 
+**Tool summary**:
+One plain sentence about what a tool does for the course, with no tool or flag names, kept in the tool's agent package entry. With the skill that owns the tool, it's what an agent picks a tool by and what the catalog and the desktop app show.
+_Avoid_: Tool description (for this field), docstring
+
+**Canvas route**:
+How a tool that changes Canvas does it, kept in its agent package entry (`canvas_route`, #814): the update from the course folder, which sends its copy of Canvas content to this course (`folder`); the course folder sent to another course, such as the Blueprint (`other_course`); or any other change, made by the tool itself even from a file it reads (`direct`), with one sentence on why the update can't make it, such as module requirements, rubrics, grades or a change for one student. It tells an agent whether a change is made by editing the course folder and updating Canvas, or by running the tool, and each skill's tool table shows it.
+_Avoid_: API route, write path, channel
+
 **Capability notice**:
-What a toolkit update shows when an agent package can now do more (a new tool that can change Canvas, a new credential): a plain summary the agent passes on to the instructor. Since 2.20.0 (#413) it no longer waits for approval; instead, in Claude Code, every run that changes Canvas asks the instructor to allow it.
+What a toolkit update shows when an agent package can now do more (a new tool that can change Canvas or something outside Canvas, a new credential): a plain summary the agent passes on to the instructor. Since 2.20.0 (#413) it no longer waits for approval; instead, in Claude Code, every run that changes Canvas asks the instructor to allow it.
 _Avoid_: Capability consent (the old approval step), permission, opt-in
 
 **Allow rules**:
-Entries in a course folder's `.claude/settings.json` (and, for Codex, `.codex/rules/canvas-toolbox.rules`) that let toolkit tools which never change Canvas run without a permission prompt. Learned one tool at a time: after the instructor has allowed a tool a few times in a course, the agent asks once whether this course should remember it. Added only on the instructor's yes; never for a tool that changes Canvas, for the update itself, or for a tool that writes into another course folder.
+Entries in a course folder's `.claude/settings.json` (and, for Codex, `.codex/rules/canvas-toolbox.rules`) that let toolkit tools which never change Canvas run without a permission prompt. Learned one tool at a time: after the instructor has allowed a tool a few times in a course, the agent asks once whether this course should remember it. Added only on the instructor's yes; never for a tool that changes Canvas (those get ask rules instead, except in Codex while automatic mode is on), for the update itself, or for a tool that writes into another course folder.
 _Avoid_: Whitelist, auto-approve
 
 **Course glossary**:
@@ -474,6 +526,10 @@ _Avoid_: Glossary index
 **Constitution**:
 The always-on rules in AGENTS.md that bind every session whatever the task.
 _Avoid_: System prompt, policy
+
+**Toolkit-only section**:
+A part of the constitution only for changing the toolkit (versioning, repo structure, release history, maintainer notes), marked so a course folder's copy of the constitution leaves it out.
+_Avoid_: Maintainer section, dev notes
 
 **Skill**:
 A loadable playbook for one operating mode (grading, course build, audit, …).
@@ -779,3 +835,11 @@ _Avoid_: Kanban, backlog (for the whole board)
 **Finding**:
 Something an audit observed; it becomes an improvement when logged.
 _Avoid_: Issue, defect
+
+**Planning interview**:
+The AI's questions to the instructor before it changes the course, in rounds, each with its recommended answer, so "yes" accepts it. The answers go on the improvement's card.
+_Avoid_: Grill, grilling (the maintainers' word for changing the toolkit), interview (alone), survey
+
+**Round**:
+The planning-interview questions asked together, each one answerable without waiting on another's answer.
+_Avoid_: Batch, step

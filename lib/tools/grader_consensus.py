@@ -84,9 +84,11 @@ import shutil
 import statistics
 import sys
 from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
 from _challenge_dir_guard import resolve_challenge_dir  # issue #44 FERPA guard
 import _rubric_marks as rmarks  # rubric marks per criterion (#666)
+from _comment_block import comment_block, heading_in_code_note, headings_in_code, unclosed_fence, unclosed_note  # one reader for review and update (#681)
 from _rubric_match import rubric_ratings  # noqa: E402
 
 try:
@@ -266,29 +268,14 @@ def copy_winner_per_student(
 
 def _extract_comment(per_student_md: str) -> str:
     """Extract the '## Comment to student' section body from a per-student file.
-    Returns the body (without the heading), trimmed; '' if not found.
-    The section runs from '## Comment to student' to the next top-level
-    heading or end-of-file."""
-    lines = per_student_md.splitlines()
-    in_section = False
-    body: list[str] = []
-    for ln in lines:
-        if not in_section:
-            if ln.strip().lower().startswith("## comment to student"):
-                in_section = True
-            continue
-        # End at the next heading (## or #), but allow ### subheadings
-        stripped = ln.lstrip()
-        if stripped.startswith("# ") or (stripped.startswith("## ")
-                                         and not stripped.lower().startswith("## comment to student")):
-            break
-        body.append(ln)
-    return "\n".join(body).strip()
+    Returns the body (without the heading), trimmed; '' if not found. The same
+    reader grader_push uses for what's sent (#681): see _comment_block."""
+    return comment_block(per_student_md)
 
 
 def compile_all_comments(
     fb: Path,
-    score_by_key: dict[str, object],
+    score_by_key: Mapping[str, object],
     score_max: str | None,
     prefix: str | None,
     marks_rows: list[dict] | None = None,
@@ -326,8 +313,15 @@ def compile_all_comments(
         if not body:
             # Per-student file exists but has no Comment-to-student section
             # (e.g., grade-only output). Skip rather than emit an empty block.
+            # #727: or its code block is never closed; say so, by key.
+            swallowed = unclosed_fence(ws.read_text(encoding="utf-8", errors="replace"))
+            if swallowed:
+                print(f"  {key}: left out of the review: {unclosed_note(swallowed)}")
             missing += 1
             continue
+        in_code = headings_in_code(ws.read_text(encoding="utf-8", errors="replace"))
+        if in_code:   # #745: sent as written; the reviewer should look
+            print(f"  {key}: {heading_in_code_note(in_code)}")
         sc = score_by_key[key]
         label = f"{sc}/{score_max}" if score_max else str(sc)
         # #666: the rubric marks, one line per criterion, under the heading.
@@ -567,7 +561,7 @@ def main() -> int:
                                      args.rebuild_marks)
         if rc:
             return rc
-        summary_rows = [{"key": k, "score": score_by_key[k],
+        summary_rows: list[dict] = [{"key": k, "score": score_by_key[k],
                          "one_line_reason": only[k]["one_line_reason"]}
                         for k in sorted(only)]
         summary_path = fb / "_summary.csv"
@@ -643,7 +637,7 @@ def main() -> int:
         return 1
 
     rows: list[dict] = []
-    summary_rows: list[dict] = []
+    summary_rows = []
     winners: dict[str, int] = {}  # key → which pass was the winner (for per-student copy)
     flagged: list[tuple[str, list[float], float, float]] = []
     exact = within25 = within50 = 0

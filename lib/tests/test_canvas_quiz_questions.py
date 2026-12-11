@@ -173,3 +173,120 @@ if __name__ == "__main__":
     test_filter_student_view_empty_list()
     test_filter_student_view_no_mutation()
     print("✅ All Feature 2 unit tests passed")
+
+
+# --- formatted (HTML) comments -------------------------------------------------
+# Canvas renders the plain *_comments fields escaped, so formatted feedback must
+# travel in the *_html fields or bullets/italics show as literal tags.
+
+import canvas_quiz_questions as cqq  # noqa: E402
+
+
+class _Resp:
+    status_code = 200
+
+    def json(self):
+        return {"id": 1}
+
+
+def _capture_create(monkeypatch, q):
+    sent = {}
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        sent["payload"] = json
+        return _Resp()
+
+    monkeypatch.setattr(cqq.requests, "post", fake_post)
+    cqq._create_question("1", 2, q)
+    return sent["payload"]["question"]
+
+
+def test_html_comments_are_sent(monkeypatch):
+    q = _capture_create(monkeypatch, {
+        "question_name": "Q", "question_text": "<p>x</p>",
+        "question_type": "multiple_choice_question",
+        "answers": [{"answer_text": "A", "answer_weight": 100}],
+        "incorrect_comments_html": "<p>Why</p><ul><li><em>b:</em> no</li></ul>",
+    })
+    assert q["incorrect_comments_html"].startswith("<p>Why</p>")
+    assert "incorrect_comments" not in q
+
+
+def test_essay_neutral_html_comment_sent_without_answers(monkeypatch):
+    q = _capture_create(monkeypatch, {
+        "question_name": "E", "question_text": "<p>Explain</p>",
+        "question_type": "essay_question", "answers": [],
+        "neutral_comments_html": "<p>Notes</p>",
+    })
+    assert q["neutral_comments_html"] == "<p>Notes</p>"
+    assert "answers" not in q
+
+
+def test_plain_comments_still_supported(monkeypatch):
+    q = _capture_create(monkeypatch, {
+        "question_name": "Q", "question_type": "multiple_choice_question",
+        "answers": [{"answer_text": "A", "answer_weight": 100}],
+        "correct_comments": "Nice",
+    })
+    assert q["correct_comments"] == "Nice"
+
+
+def test_answer_comments_html_passed_per_answer(monkeypatch):
+    q = _capture_create(monkeypatch, {
+        "question_name": "Q", "question_type": "multiple_choice_question",
+        "answers": [{"answer_text": "A", "answer_weight": 0, "answer_comments_html": "<em>no</em>"},
+                    {"answer_text": "B", "answer_weight": 100}],
+    })
+    assert q["answers"][0]["answer_comments_html"] == "<em>no</em>"
+    assert "answer_comments_html" not in q["answers"][1]
+
+
+# --- the course check runs before quiz questions change (slice 1 of the skills work) ---
+
+def _question_file(tmp_path, **extra):
+    import json as _json
+    p = tmp_path / "quiz.questions.json"
+    p.write_text(_json.dumps({"canvas_quiz_id": 7, "course_id": "123",
+                              "questions": [{"question_name": "Q1", "question_type": "essay_question"}],
+                              **extra}))
+    return str(p)
+
+
+def _stub_canvas(monkeypatch, order):
+    monkeypatch.setattr(cqq, "CANVAS_API_TOKEN", "t")
+    monkeypatch.setattr(cqq, "CANVAS_BASE_URL", "https://canvas.example")
+    monkeypatch.setattr(cqq, "_get_questions", lambda c, q: [{"id": 9, "question_name": "old"}])
+    monkeypatch.setattr(cqq, "_delete_question", lambda *a: order.append("delete") or True)
+    monkeypatch.setattr(cqq, "_create_question", lambda *a: order.append("create") or {"id": 1})
+
+
+def test_clear_runs_the_course_check_before_deleting(monkeypatch, tmp_path):
+    order = []
+    _stub_canvas(monkeypatch, order)
+    monkeypatch.setattr(cqq, "guard_enforce",
+                        lambda base, h, cid, **k: order.append(("check", cid, k["mode"], k["allow_override"])))
+    cqq.cmd_clear(_question_file(tmp_path))
+    assert order[0] == ("check", "123", "write", False) and "delete" in order
+
+
+def test_update_runs_the_course_check_before_any_change(monkeypatch, tmp_path):
+    order = []
+    _stub_canvas(monkeypatch, order)
+    monkeypatch.setattr(cqq, "guard_enforce",
+                        lambda base, h, cid, **k: order.append(("check", cid, k["mode"], k["allow_override"])))
+    cqq.cmd_push(_question_file(tmp_path), allow_enrolled=True)
+    assert order[0] == ("check", "123", "write", True)
+
+
+def test_a_refused_course_check_changes_nothing(monkeypatch, tmp_path):
+    import pytest as _pytest
+    order = []
+    _stub_canvas(monkeypatch, order)
+
+    def refuse(*a, **k):
+        raise SystemExit(2)
+    monkeypatch.setattr(cqq, "guard_enforce", refuse)
+    for run in (cqq.cmd_clear, cqq.cmd_push):
+        with _pytest.raises(SystemExit):
+            run(_question_file(tmp_path))
+    assert order == []

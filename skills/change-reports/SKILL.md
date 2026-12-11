@@ -21,3 +21,13 @@ when an item was outside the mirror or an activity is missing from the
 records. Keep student names and Git jargon out of the report. Preserve the
 cutoff in the answer so it can be used again. Share or send a report externally
 only on the user's instruction.
+
+<!-- canvas-toolbox:tools (generated from agent-packages/*/manifest.yaml by package_catalog.py: edit the manifests, not this table) -->
+## Tools for this kind of work
+
+What each tool does for the course, how it changes Canvas (from the course folder, directly, or in another course), and whether it asks the instructor first every time (a tool that changes Canvas asks before each change).
+
+| Tool | What it does | How it changes Canvas | Asks first, every time |
+|---|---|---|---|
+| `course_change_report.py` | Summarizes the recorded changes to a course in plain language for faculty and course leads. | doesn't | no |
+<!-- /canvas-toolbox:tools -->

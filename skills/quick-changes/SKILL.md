@@ -50,3 +50,13 @@ passed, route that item to the Master only.
    Use course-level wording suitable for a faculty change report. Commit the
    `CHANGES.md` entry separately after the update and leave unrelated work
    alone.
+
+<!-- canvas-toolbox:tools (generated from agent-packages/*/manifest.yaml by package_catalog.py: edit the manifests, not this table) -->
+## Tools for this kind of work
+
+What each tool does for the course, how it changes Canvas (from the course folder, directly, or in another course), and whether it asks the instructor first every time (a tool that changes Canvas asks before each change).
+
+| Tool | What it does | How it changes Canvas | Asks first, every time |
+|---|---|---|---|
+| `quick_changes.py` | Records a small course request and its outcome in the course's change log. | doesn't | no |
+<!-- /canvas-toolbox:tools -->

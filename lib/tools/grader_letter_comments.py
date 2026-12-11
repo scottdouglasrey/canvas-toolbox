@@ -47,10 +47,7 @@ try:
 except ImportError:
     __version__ = "0.0.0+unknown"
 
-try:
-    from canvas_course_guard import enforce as guard_enforce
-except ImportError:
-    guard_enforce = None
+from canvas_course_guard import enforce as guard_enforce
 
 # Reuse the sibling standing tool's env, roster resolution, column picker, and the
 # --yes/TTY decision — one source of truth for the parts that must not drift.
@@ -105,6 +102,22 @@ def plan_comments(rows, index):
     return plan, problems
 
 
+AUTOMATIC_POSTING_NOTE = (
+    "\n⚠️  This assignment shows grades to students automatically, so each comment makes "
+    "that student's submission visible now. A grade added to it later shows to them at "
+    "once, even if grades are held for review then (#682). To keep later grades hidden, "
+    "hold grades on this assignment before sending these comments.")
+
+
+def note_automatic_posting(base, cid, headers, aid) -> None:
+    """On an assignment that posts grades automatically, a comment posts the
+    submission, so a grade written later skips the review hold (#682). Says nothing
+    when the policy is manual or Canvas didn't answer."""
+    from grader_post_policy import get_post_manually
+    if get_post_manually(base, cid, headers, aid) is False:
+        print(AUTOMATIC_POSTING_NOTE)
+
+
 def main() -> int:
     force_utf8_console()
     ap = argparse.ArgumentParser(
@@ -150,6 +163,8 @@ def main() -> int:
         print(f"  ⛔ {m}", file=sys.stderr)
 
     print(f"\n{len(plan)} comment(s) to post, {len(problems)} unmatched.")
+    if plan:
+        note_automatic_posting(base, cid, headers, aid)
     if problems:
         print("⛔ Unmatched keys — nothing written. Fix the CSV/roster and re-run.",
               file=sys.stderr)
@@ -174,8 +189,7 @@ def main() -> int:
         print("Aborted — re-run with --yes once the instructor confirms the comments.")
         return 1
 
-    if guard_enforce:
-        guard_enforce(base, headers, cid, mode="write", allow_override=args.allow_enrolled)
+    guard_enforce(base, headers, cid, mode="write", allow_override=args.allow_enrolled)
 
     if decision == "prompt":
         print(f"\nThis posts {len(plan)} instructor comment(s) to the LIVE course {cid}.")

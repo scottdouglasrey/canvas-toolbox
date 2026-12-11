@@ -50,6 +50,8 @@ def _write_valid_tree(root: Path) -> dict:
                 "effect": "read",
                 "data_class": "none",
                 "approval": "none",
+                "summary": "Reads a synthetic fixture.",
+                "skill": "fixture-skill",
             }
         ],
         "data_access": {
@@ -183,6 +185,19 @@ def test_any_canvas_writer_requires_always_approval(tmp_path):
     assert "writer-approval" in _codes(issues)
 
 
+def test_a_change_outside_canvas_requires_always_approval(tmp_path):
+    document = _write_valid_tree(tmp_path)
+    document["tools"][0].update(effect="external_write", data_class="none", approval="confirm")
+    issues = pv.validate_package_document(
+        document,
+        source="manifest.yaml",
+        repo_root=tmp_path,
+        tracked=set(),
+        schema=_schema(pv.PACKAGE_SCHEMA),
+    )
+    assert "writer-approval" in _codes(issues)
+
+
 def test_forbidden_zone_2_path_is_rejected_before_existence_check(tmp_path):
     document = yaml.safe_load((FIXTURES / "forbidden-path.yaml").read_text(encoding="utf-8"))
     _write_valid_tree(tmp_path)
@@ -273,3 +288,64 @@ def test_json_report_is_stable_and_contains_no_document_content():
 def test_current_phase_two_repository_validates_with_allow_empty():
     result = pv.validate_repository(pv.REPO_ROOT, allow_empty=True)
     assert result.ok, pv.render_human(result)
+
+
+def _tool_issues(tmp_path, **fields):
+    document = _write_valid_tree(tmp_path)
+    document["tools"][0].update(fields)
+    return pv.validate_package_document(
+        document,
+        source="manifest.yaml",
+        repo_root=tmp_path,
+        tracked=set(),
+        schema=_schema(pv.PACKAGE_SCHEMA),
+    )
+
+
+def test_a_tool_may_carry_a_summary_and_its_skill(tmp_path):  # #785
+    assert _tool_issues(tmp_path, summary="Lists the course's assignments.",
+                        skill="fixture-skill") == []
+
+
+def test_a_tool_skill_must_be_one_of_the_package_skills(tmp_path):  # #785
+    assert "unknown-skill" in _codes(_tool_issues(tmp_path, skill="grading"))
+
+
+def test_a_summary_names_no_tool_or_flag(tmp_path):  # #785
+    for i, bad in enumerate(("Runs grader_fetch.py first.", "Shows the changes; --apply makes them.",
+                             "Reads the gradebook. Then it writes a file.", "Runs grader_fetch first.",
+                             "Shows changes (--apply writes them).", "Shows changes (`--update`).")):
+        assert "summary-wording" in _codes(_tool_issues(tmp_path / str(i), summary=bad)), bad
+
+
+def test_a_good_sentence_passes_the_wording_check():  # #785
+    for good in ("Lists items, e.g. quizzes and pages.", "Re-identifies a gradebook file.",
+                 "Checks Word files (.docx, .pdf) for the course's students."):
+        assert pv._summary_problem(good) is None, good
+
+
+def test_every_declared_tool_has_a_summary_and_its_skill():  # #786
+    import yaml
+    root = Path(__file__).resolve().parents[2]
+    missing = []
+    for manifest in sorted((root / "agent-packages").glob("*/manifest.yaml")):
+        doc = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+        missing += [f"{doc['id']}:{t['id']}" for t in doc["tools"] if not t.get("summary") or not t.get("skill")]
+    assert missing == []
+
+
+def test_peer_review_summary_is_declared_read_only():  # #786
+    import yaml
+    root = Path(__file__).resolve().parents[2]
+    doc = yaml.safe_load((root / "agent-packages/grading/manifest.yaml").read_text(encoding="utf-8"))
+    entry = next(t for t in doc["tools"] if t["command"] == "lib/tools/peer_review_summary.py")
+    assert entry["effect"] == "read" and entry["approval"] == "none"
+
+
+def test_summary_and_skill_are_required(tmp_path):  # #787
+    document = _write_valid_tree(tmp_path)
+    del document["tools"][0]["summary"], document["tools"][0]["skill"]
+    issues = pv.validate_package_document(
+        document, source="manifest.yaml", repo_root=tmp_path, tracked=set(),
+        schema=_schema(pv.PACKAGE_SCHEMA))
+    assert any("summary" in i.message or "skill" in i.message for i in issues)

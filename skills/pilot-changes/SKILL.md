@@ -54,3 +54,13 @@ course folders. During the pilot, show the instructor the specific fix and
 the local toolbox revision that contains it. With explicit approval for that
 fix, revision, and course folder, use `cb_update.py --pull --apply --pilot-fix "<named fix>" --pilot-revision <commit>`.
 Record the approval and installed revision in the project's change log.
+
+<!-- canvas-toolbox:tools (generated from agent-packages/*/manifest.yaml by package_catalog.py: edit the manifests, not this table) -->
+## Tools for this kind of work
+
+What each tool does for the course, how it changes Canvas (from the course folder, directly, or in another course), and whether it asks the instructor first every time (a tool that changes Canvas asks before each change).
+
+| Tool | What it does | How it changes Canvas | Asks first, every time |
+|---|---|---|---|
+| `pilot_change.py` | Plans one pilot change for the Master and the semester Blueprint and records its risks. | doesn't | no |
+<!-- /canvas-toolbox:tools -->

@@ -26,3 +26,13 @@ section with `add-course` and ask before creating its folder. Use the README
 stage for pilot status. Ask the instructor when there is no project record.
 
 The tool refreshes `PROJECTS.md` after a transition. Archiving is a separate step.
+
+<!-- canvas-toolbox:tools (generated from agent-packages/*/manifest.yaml by package_catalog.py: edit the manifests, not this table) -->
+## Tools for this kind of work
+
+What each tool does for the course, how it changes Canvas (from the course folder, directly, or in another course), and whether it asks the instructor first every time (a tool that changes Canvas asks before each change).
+
+| Tool | What it does | How it changes Canvas | Asks first, every time |
+|---|---|---|---|
+| `project_stage.py` | Moves a development project to its next stage after its checklist passes. | doesn't | no |
+<!-- /canvas-toolbox:tools -->

@@ -32,10 +32,26 @@ in Canvas by hand break the chain. The rule for the instructor, in plain languag
    before any local edit or update. Bring in changes from Canvas on their own and
    review items changed in both places with the instructor. Use a full refresh
    (`canvas_sync.py --pull`) to initialize a course mirror.
+   A full refresh moves a page's Markdown in `course_src/` to `.canvas/removed/` when
+   its item is gone from Canvas (#672), and lists Markdown it didn't write that has no
+   item in Canvas (as `--status` does) without touching it. Tell the instructor which
+   pages moved, and ask about the listed ones; never delete them yourself.
 3. **Preserve it:** once the course is in its final state, update the **Master** course
    from it (and the Blueprint from the Master, via `blueprint_sync`). The Master is a
    preserved second copy in Canvas; the course folder stays the source of truth. A course
    lives in two places, and neither is the live Course Section students are using.
+
+**Don't let changes sit (#805).** At a natural break in the work (a module's edits
+finished, a step of the plan done), run `update_reminder.py --check`; at the start of a
+session, `update_reminder.py --session-start`, which asks again about changes an earlier
+"not yet" left waiting. If course changes are waiting that the instructor hasn't been
+asked about, it prints the question to ask, naming the items and the course; ask it,
+and follow its note for the answer ("not yet" quiets it until more changes arrive;
+"stop reminding me" turns it off for this course, and "remind me again" is
+`update_reminder.py --on`). It covers what an update would send: changed items and the
+course's home page, syllabus, dates and late policy, not a new page with no item in
+Canvas yet or a deleted file (`--status` lists those; mention them yourself). It never
+updates Canvas itself: a yes runs the update the usual way.
 
 ## One course per session
 
@@ -129,11 +145,21 @@ changing anything that depends on that check.
 
 ## The multi-course model
 
-| Term | What | `.env` id | Folder |
+All of these live in one course folder, told apart by the IDs in its `.env`:
+
+| Term | What | `.env` id | Local copy |
 |---|---|---|---|
-| **Master** | Template course where authoring happens | `MASTER_COURSE_ID` | `master/` (or `course/` legacy) |
-| **Blueprint** | The Canvas Blueprint the Course Sections are updated from (online programs) | `BLUEPRINT_COURSE_ID` | `blueprint/` |
-| **Course Section** | Live per-semester course (S1, S2…) | `S1_COURSE_ID`, … | `s1/`, `s2/` |
+| **Master** | Template course where authoring happens | `MASTER_COURSE_ID` | `course/` (Canvas's copy, don't edit) and `course_src/` (the Markdown you edit), for the course `CANVAS_COURSE_ID` names |
+| **Blueprint** | The Canvas Blueprint the Course Sections are updated from (online programs) | `BLUEPRINT_COURSE_ID` | `blueprint_course/`, written by the Blueprint update |
+| **Course Section** | Live per-semester course (S1, S2…) | `S1_COURSE_ID`, … | none: updated from the Blueprint in Canvas |
+
+To keep a refreshed copy of each course apart, `sync_context.sh` runs the update tool
+for one of them, by name (`master`, `blueprint`, `s1`, `s2`, …), in its own subfolder
+(`master/`, `blueprint/`, `s1/`, …) holding its own `course/`, `course_src/` and
+`.canvas/`; it reads the course ID from the course folder's `.env`. Since 2.37.1 it
+works in a nested course folder too.
+
+A sandbox course is a separate course, so it gets its own course folder.
 
 **Confirm scope before every write**: Master vs Blueprint vs Course Section. A stale
 `.env` can silently target the wrong course (Canvas API lesson L12); `canvas_course_guard`
@@ -143,6 +169,15 @@ defends against it, but naming the target explicitly is on you.
 
 > **`--update` is the write flag** (since 2.13.0, #493). `--push` is its old spelling:
 > it still works and prints a one-line note. Write `--update`.
+> Give `canvas_sync.py --update` a `--summary "<one line>"` for the change log, so it
+> asks nothing in the terminal (#798).
+>
+> **Name every item before you ask** (#816). Run `canvas_sync.py --status` first and tell
+> the instructor each page or assignment the update will send, then ask. For one item,
+> give its path as `--status` shows it (`course/<folder>/<file>.html` or `.json`); a
+> folder's whole name sends every changed item in it. A name that fits more than one item
+> sends nothing and lists them. A yes covers what you named: in automatic mode it runs without a
+> click, so an update that sends more than you named sends it unasked.
 
 | Task | Tool |
 |---|---|
@@ -202,6 +237,44 @@ byte-for-byte) for re-import via the Canvas UI.
 | Ask | Command |
 |---|---|
 | "Refresh the course from Canvas" | `canvas_sync.py --pull` |
-| "Update Canvas with my changes" | `canvas_sync.py --update` |
+| "Update Canvas with my changes" | `canvas_sync.py --update --summary "<one line: what changed>"` |
 | "Update the Blueprint from the Master" | `blueprint_sync.py` |
 | "Fix module prerequisites" | `module_settings_sync.py` |
+
+<!-- canvas-toolbox:tools (generated from agent-packages/*/manifest.yaml by package_catalog.py: edit the manifests, not this table) -->
+## Tools for this kind of work
+
+What each tool does for the course, how it changes Canvas (from the course folder, directly, or in another course), and whether it asks the instructor first every time (a tool that changes Canvas asks before each change).
+
+| Tool | What it does | How it changes Canvas | Asks first, every time |
+|---|---|---|---|
+| `blueprint_orphan_pages.py` | Finds pages left duplicated or broken in Course Sections after they were updated from the Blueprint, and repairs them. | directly in Canvas | yes |
+| `blueprint_presync_check.py` | Checks that the Blueprint's items are locked as expected before Course Sections are updated from it. | doesn't | no |
+| `blueprint_sync.py` | Updates the Blueprint so it matches the Master's course folder. | in another course | yes |
+| `canvas_pages.py` | Keeps an update of the Blueprint or a second Canvas course from creating a duplicate page. | in another course | yes |
+| `canvas_quiz_questions.py` | Replaces or lists a Classic Quiz's questions from a questions file in the course folder. | directly in Canvas | yes |
+| `canvas_shell_create.py` | Creates an assignment, quiz, page or discussion that isn't in Canvas yet, places one in modules, or publishes it. | directly in Canvas | yes |
+| `canvas_sync.py` | Refreshes the course folder from Canvas, or updates Canvas from it, leaving alone anything changed in Canvas since the last refresh. | from the course folder | yes |
+| `cb_snapshot.py` | Saves one dated zip of the course, Canvas's export plus the course folder, that Canvas can restore from. | directly in Canvas | yes |
+| `clo_catalog_import.py` | Reads the course's learning outcomes from the institution's catalog and creates them as outcomes in Canvas. | directly in Canvas | yes |
+| `content_fetch.py` | Reads a page or module as a student would see it, with answer keys left out. | doesn't | no |
+| `course_homepage_build.py` | Builds the course home page in Canvas from a schedule file. | directly in Canvas | yes |
+| `course_mirror.py` | Makes a second Canvas course match this course folder, matching items by title. | in another course | yes |
+| `export_imscc.py` | Exports the course from Canvas as a Common Cartridge file. | directly in Canvas | yes |
+| `grader_quiz_mirror.py` | Copies New Quizzes as unpublished Classic Quizzes so each student's answers can be read for grading. | directly in Canvas | yes |
+| `grading_scheme_setup.py` | Creates a grading scheme in Canvas and reads it back to confirm it. | directly in Canvas | yes |
+| `imscc_adjust_dates.py` | Moves every date in a Common Cartridge file by a number of days, for a new term. | doesn't | no |
+| `imscc_record.py` | Writes the course folder's edits back into its Common Cartridge file. | doesn't | no |
+| `module_settings_sync.py` | Sets module prerequisites and requirements, without touching any content. | directly in Canvas | yes |
+| `module_structure_diff.py` | Shows where the Blueprint's and the Master's module prerequisites and requirements differ. | doesn't | no |
+| `new_quiz_crud_probe.py` | Checks, in a sandbox course, that a New Quiz can be created, read, changed and removed. | directly in Canvas | yes |
+| `offline_import.py` | Brings a Common Cartridge export into the course folder for editing offline. | doesn't | no |
+| `peer_review_assign.py` | Makes each group member a peer reviewer of their groupmates on an individual assignment. | directly in Canvas | yes |
+| `peer_review_setup.py` | Creates a peer-reviewed assignment with a rubric for the ratings. | directly in Canvas | yes |
+| `rubric_clone_without_criterion.py` | Changes a shared rubric for some assignments only, by giving them a copy without one criterion. | directly in Canvas | yes |
+| `sandbox_new_quiz_fixtures.py` | Adds or removes a sample New Quiz in a sandbox course for testing. | directly in Canvas | yes |
+| `sync_to_new.py` | Builds a new Canvas course from this course folder, for a new term or when the old course is gone. | in another course | yes |
+| `update_reminder.py` | Asks whether to update Canvas when course changes are waiting in the course folder. | doesn't | no |
+| `validate_blueprint_sync.py` | Checks that the Course Sections match the Blueprint after they were updated from it. | doesn't | no |
+| `validate_imscc.py` | Checks a Common Cartridge file for problems Canvas would skip without saying so on import. | doesn't | no |
+<!-- /canvas-toolbox:tools -->

@@ -64,7 +64,7 @@ repos:
 
       - id: version-sync
         name: version-sync (plugin.json moves with pyproject.toml)
-        entry: uv run pytest -q lib/tests/test_plugin_manifest.py
+        entry: uv run --group dev pytest -q lib/tests/test_plugin_manifest.py
         language: system
         pass_filenames: false
         files: '^(pyproject\.toml|plugin\.json)$'
@@ -74,7 +74,7 @@ repos:
         entry: uv run python lib/tools/package_catalog.py --check
         language: system
         pass_filenames: false
-        files: '^agent-packages/.*/manifest\.yaml$'
+        files: '^agent-packages/.*/manifest\.yaml$|^skills/.*/SKILL\.md$|^lib/tools/package_catalog\.py$'
 
       - id: generate-adapters
         name: generate-adapters (skill adapter freshness)

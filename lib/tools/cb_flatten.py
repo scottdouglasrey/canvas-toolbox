@@ -125,6 +125,7 @@ from merge_cleanup import (
     RELOAD_NOTICE,
     SOFT_WARN_LINES,
     constitution_source,
+    course_constitution,
     default_course_content,
     split_merged,
 )
@@ -179,7 +180,7 @@ except ImportError:
 CLONE_DIR = ".canvas-toolbox"
 TOOLKIT_CHECKOUT = Path(__file__).resolve().parents[2]
 DISTRIBUTION_MANIFEST = "distribution/manifest.yaml"
-OPTIONAL_SKILLS = frozenset({"grading", "voicing", "title-iv", "scheduled-peer-review"})
+OPTIONAL_SKILLS = frozenset({"grading", "voicing", "printing", "title-iv", "scheduled-peer-review"})
 
 #: Paths the flatten never writes. AGENTS.md and .gitignore are HYBRID — the
 #: course owns part of each — so copying them over would destroy course content.
@@ -280,7 +281,7 @@ def _selected_skills(value: str) -> frozenset[str]:
         return frozenset()
     names = frozenset(name.strip() for name in value.split(","))
     if not names <= OPTIONAL_SKILLS:
-        raise argparse.ArgumentTypeError("Use all, none, or comma-separated grading, voicing, title-iv, scheduled-peer-review.")
+        raise argparse.ArgumentTypeError("Use all, none, or comma-separated grading, voicing, printing, title-iv, scheduled-peer-review.")
     return names
 
 
@@ -542,15 +543,14 @@ def render_fresh_pyproject(course_root: Path, clone_toml: dict) -> str:
     Never used when a host file already exists (that's the HYBRID overwrite
     bug this whole function family exists to avoid, #327/m119-master) — only
     when there is nothing to protect. Carries canvas-toolbox's own runtime
-    dependencies + dev group + requires-python (what `uv sync --group dev` and
-    `pre-commit install` in cb_init.py's later steps need to actually work);
+    dependencies + requires-python (what cb_init.py's `uv sync` needs); not
+    the dev group, which is for changing the toolkit, not a course (#692);
     deliberately NOT the toolkit's own ruff/lint config, which is a style
     preference for canvas-toolbox's own codebase, not something to impose on
     every course repo. `name` is slugified from the course root's folder name —
     never "canvas-toolbox" (the exact identity-clobber #327 fixed)."""
     project = clone_toml.get("project", {})
     deps = project.get("dependencies", [])
-    dev_deps = clone_toml.get("dependency-groups", {}).get("dev", [])
     requires_python = project.get("requires-python", ">=3.11")
     slug = re.sub(r"[^a-z0-9]+", "-", course_root.name.lower()).strip("-") or "course"
 
@@ -561,11 +561,6 @@ def render_fresh_pyproject(course_root: Path, clone_toml: dict) -> str:
         f'requires-python = "{requires_python}"',
         "dependencies = [",
         *(f'    "{d}",' for d in deps),
-        "]",
-        "",
-        "[dependency-groups]",
-        "dev = [",
-        *(f'    "{d}",' for d in dev_deps),
         "]",
         "",
     ]
@@ -832,25 +827,39 @@ def ensure_guardian_hook(course_root: Path, apply: bool) -> str:
 #   agent grading its own homework was the earlier design's flaw).
 # ---------------------------------------------------------------------------
 
+def clone_constitution(clone: Path) -> str:
+    """The clone's AGENTS.md as a course folder gets it: without the toolkit-only
+    sections, the same copy the nested layout writes (#789). Raises ValueError on
+    an unmatched marker, so a mis-edited AGENTS.md stops the copy. The admin fork's
+    compact course rules (scaffold/COURSE_AGENTS.md) are used when present."""
+    return course_constitution(constitution_source(clone).read_text(encoding="utf-8"))
+
+
 def plan_agents_md_merge(course_root: Path, clone: Path) -> str:
     """Decide what AGENTS.md needs, without writing anything. One of:
       no-clone-agents-md   the clone has no AGENTS.md — nothing to do
-      fresh                no course AGENTS.md yet — write the clone's directly
+      fresh                no course AGENTS.md yet — write the course copy directly
       up-to-date           toolkit half already matches the clone — no merge needed
       merge-pending        AGENTS.merge.md already exists from a prior, unfinished
                             merge — do NOT overwrite it with a second backup
       merge-needed         course AGENTS.md exists and its toolkit half differs
+      skip-bad-markers     the clone's AGENTS.md has an unmatched toolkit-only
+                            marker — nothing is written (#789)
     """
     source = constitution_source(clone)
     if not source.is_file():
         return "no-clone-agents-md"
+    try:
+        constitution = clone_constitution(clone)
+    except ValueError:
+        return "skip-bad-markers"
     if (course_root / "AGENTS.merge.md").is_file():
         return "merge-pending"
     target = course_root / "AGENTS.md"
     if not target.is_file():
         return "fresh"
     toolkit_half, _ = split_merged(target.read_text(encoding="utf-8"))
-    if toolkit_half.rstrip() == source.read_text(encoding="utf-8").rstrip():
+    if toolkit_half.rstrip() == constitution.rstrip():
         return "up-to-date"
     return "merge-needed"
 
@@ -861,12 +870,12 @@ def apply_agents_md_step(course_root: Path, clone: Path, apply: bool) -> str:
     "fresh" and "merge-needed" get a `would-` prefix in dry-run. Every other
     verdict needs no write either way, so it passes through unchanged."""
     status = plan_agents_md_merge(course_root, clone)
-    if status in ("no-clone-agents-md", "up-to-date", "merge-pending"):
+    if status in ("no-clone-agents-md", "up-to-date", "merge-pending", "skip-bad-markers"):
         return status
     if not apply:
         return f"would-{status}"
     source = constitution_source(clone)
-    source_text = source.read_text(encoding="utf-8")
+    source_text = clone_constitution(clone)
     target = course_root / "AGENTS.md"
     if status == "fresh":
         # No prior course AGENTS.md exists, so there is nothing to MERGE — but
@@ -900,7 +909,8 @@ def apply_agents_md_step(course_root: Path, clone: Path, apply: bool) -> str:
 # ---------------------------------------------------------------------------
 
 def verify_agents_md(course_root: Path, clone: Path) -> tuple[bool, str]:
-    """Toolkit half of the course's AGENTS.md is byte-identical to the clone's —
+    """Toolkit half of the course's AGENTS.md is byte-identical to the clone's course
+    copy (its AGENTS.md without the toolkit-only sections, #789) —
     the same contract `merge_cleanup.py` enforces right after a merge, checked
     here on every update so drift is caught even outside a merge cycle."""
     target = course_root / "AGENTS.md"
@@ -910,10 +920,14 @@ def verify_agents_md(course_root: Path, clone: Path) -> tuple[bool, str]:
     if not source.is_file():
         return False, "clone has no AGENTS.md to verify against"
     toolkit_half, _ = split_merged(target.read_text(encoding="utf-8"))
-    src_text = source.read_text(encoding="utf-8")
+    try:
+        src_text = clone_constitution(clone)
+    except ValueError:
+        return False, ("the toolkit's AGENTS.md has an unmatched toolkit-only marker, "
+                       "so the course copy wasn't checked")
     intact = toolkit_half.rstrip() == src_text.rstrip()
     return intact, (
-        "constitution is byte-identical to source" if intact
+        "constitution is byte-identical to the toolkit's course copy" if intact
         else "CONSTITUTION ALTERED — course AGENTS.md's toolkit half does not "
              "match the clone's"
     )
@@ -1264,6 +1278,9 @@ def _install(args: argparse.Namespace, root: Path) -> int:
               "content is still true (the merge skill), then run `uv run python "
               "lib/tools/merge_cleanup.py` — it decides whether the merge may be "
               "kept, not you.")
+    elif agents_status == "skip-bad-markers":
+        print("    ↳ the course's rules are unchanged: the toolkit's AGENTS.md has an "
+              "unmatched toolkit-only marker. Report it (cb_report_bug.py).")
     elif agents_status == "merge-pending":
         print("    ↳ an earlier merge never finished. Resolve AGENTS.merge.md "
               "(same instructions as above) before this repo is considered current.")
@@ -1293,6 +1310,9 @@ def _install(args: argparse.Namespace, root: Path) -> int:
               "grader_push.py / grader_standing.py — enforced at the harness.")
     from allow_learning import describe_hooks, ensure_hooks  # #559
     print(f"  {describe_hooks(ensure_hooks(root, '', args.apply))}")
+    from allow_learning import describe_codex_asks, ensure_codex_asks  # #782
+    if line := describe_codex_asks(ensure_codex_asks(root, args.apply, '')):
+        print(f"  {line}")
     rules_status, rules_n = ensure_allow_rules(root, root, "uv run python lib/tools/",
                                                args.apply, args.allow_rules)
     from _allow_rules import status_label

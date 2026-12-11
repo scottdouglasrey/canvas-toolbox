@@ -87,10 +87,11 @@ def test_count_posted_is_none_when_canvas_cant_be_read(monkeypatch):
 def test_status_names_the_already_posted_count(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(gpp, "get_post_manually", lambda *a: True)
     monkeypatch.setattr(gpp, "count_hidden_graded", lambda *a: 1)
-    monkeypatch.setattr(gpp, "count_posted", lambda *a: 3)
+    monkeypatch.setattr(gpp, "posted_user_ids", lambda *a: [900001, 900002, 900003])
     gpp.do_status("b", "c", {}, 7, tmp_path / "s.json")
     out = capsys.readouterr().out
-    assert "Already posted" in out and "3" in out
+    assert "Already posted, so a new grade or comment shows at once: 3" in out
+    assert "user_id: 900001, 900002, 900003" in out          # #682: who, not only how many
 
 
 def test_the_review_hold_message_names_the_exception(monkeypatch, tmp_path):
@@ -118,7 +119,7 @@ def correct(monkeypatch, tmp_path):
         {"user_id": 1, "grade": None, "score": None, "posted_at": POSTED},
         {"user_id": 2, "grade": None, "score": None, "posted_at": None}])
     monkeypatch.setattr(gc, "assignment_posts_manually", lambda *a: state["manual"])
-    monkeypatch.setattr(gc, "guard_enforce", None, raising=False)
+    monkeypatch.setattr(gc, "guard_enforce", lambda *a, **k: None)
     monkeypatch.setattr(gc, "standing_push_decision", lambda *a: "go")
 
     def put(url, data=None, **k):
@@ -175,7 +176,7 @@ def comments(monkeypatch, tmp_path):
         502: {"user_id": 502, "posted_at": None, "submission_comments": []}})
     monkeypatch.setattr(gpc, "fetch_assignment_lock_state", lambda *a: {"locked_now": False})
     monkeypatch.setattr(gpc, "assignment_posts_manually", lambda *a: state["manual"])
-    monkeypatch.setattr(gpc, "guard", None)
+    monkeypatch.setattr(gpc.guard, "enforce", lambda *a, **k: None)
 
     def put(url, data=None, **kw):
         state["puts"].append(url)
@@ -268,3 +269,22 @@ def test_grades_held_by_default_and_not_with_post():
 def test_roster_says_so_when_it_cant_read_the_submissions(monkeypatch, tmp_path, capsys):
     puts, out = _roster(monkeypatch, tmp_path, capsys, read_fails=True)
     assert "Couldn't read the submissions" in out and len(puts) == 2
+
+
+def test_posted_user_ids_lists_who_across_pages(monkeypatch):
+    p1 = _R(200, [{"user_id": 900002, "workflow_state": "graded", "posted_at": POSTED},
+                  {"user_id": 900009, "workflow_state": "graded", "posted_at": None}],
+            links={"next": {"url": "next-page"}})
+    p2 = _R(200, [{"user_id": 900001, "workflow_state": "submitted", "posted_at": POSTED}])
+    pages = [p1, p2]
+    monkeypatch.setattr(gpp.requests, "get", lambda *a, **k: pages.pop(0))
+    assert gpp.posted_user_ids("b", "c", {}, 7) == [900001, 900002]
+
+
+def test_status_says_unknown_when_canvas_cant_be_read(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(gpp, "get_post_manually", lambda *a: True)
+    monkeypatch.setattr(gpp, "count_hidden_graded", lambda *a: 1)
+    monkeypatch.setattr(gpp, "posted_user_ids", lambda *a: None)
+    gpp.do_status("b", "c", {}, 7, tmp_path / "s.json")
+    out = capsys.readouterr().out
+    assert "shows at once: unknown" in out and "user_id:" not in out

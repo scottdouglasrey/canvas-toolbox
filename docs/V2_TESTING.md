@@ -11,6 +11,12 @@ behavior is recorded in
 
 ## Current readiness
 
+> **Where this stands (2026-12-06, #690):** the nested layout is the default for a new course
+> folder (2.27), and README Step 3 sets it up. The flat layout this guide pilots is
+> supported but optional, so Stage 6 (a faculty beta of flat, then making it the README default) is not planned. A course
+> folder changes layout only by a layout move on the instructor's yes; the flat-to-nested move's
+> rehearsal is below. `feat/v2-agent-packaging`, named in the prompts further down, merged in 2.0.0.
+
 _Last updated: 2026-09-15, after real rehearsals against a live, verified-empty Canvas sandbox
 (macOS) and native Windows 11 (Parallels)._
 
@@ -22,7 +28,7 @@ _Last updated: 2026-09-15, after real rehearsals against a live, verified-empty 
 | **Stage 3** — Canvas sandbox, read-only first | **Rehearsed — real evidence, not a fixture** — see note | No — ran against a disposable `demo-master` repo, not an existing `*-master`. |
 | **Stage 4** — One selected `*-master` pilot | Not ready — mechanics rehearsed on both macOS and Windows, not on a real repo | No. |
 | **Stage 5** — Additional master repositories | Not ready | No. |
-| **Stage 6** — Faculty beta and release | Not ready | No. |
+| **Stage 6** — Faculty beta and release | Not planned — flat stays optional; see the note above | No. |
 
 **Do not migrate a real course while its stage says "Not ready."** A checked implementation task is
 not enough by itself; the preceding gate must pass and this table must be updated in the same pull
@@ -119,6 +125,34 @@ Neither bug could have been caught by a fixture built or run on macOS — one is
 text-decoding difference, the other a platform difference in what a file's own permission bits
 control. This is the specific gap real cross-platform testing exists to close, and it closed it
 twice in one rehearsal.
+
+**Flat to nested — `migrate_flat_to_nested.py` (#707, 2026-12-05).** The reverse move, an option
+for a flat course folder. Rehearsed on scratch copies of two real flat course folders (never the
+originals, remotes removed from the copies) and on a Windows 11 copy of the disposable
+`demo-master`, each first given the branch's toolkit and a flat update (whose open AGENTS.md
+merge the move correctly refused until it was finished), then previewed and applied:
+
+- Both macOS copies: the pristine clone renamed to `canvas-toolbox/`, the 326 recorded toolkit
+  files removed, the safety hook, the allow-rule hooks and the git push check pointing into
+  `canvas-toolbox/lib/tools/`, all 9 skills linked in `.claude/skills/` and `.agents/skills/`,
+  AGENTS.md rebuilt with the course's own section kept (the old file kept as
+  `AGENTS.before-update.md`), a course tool running from the course folder, and the guardian
+  refusing a read of a local-only file (exit 2). Checksums of every other file before and after:
+  nothing else changed, nothing under `grading/`. A second run says the folder is already nested;
+  a normal update afterwards says AGENTS.md is up to date.
+- One copy still had the visible `canvas-toolbox/` (v1.22) left from its earlier move to flat; it
+  was kept as `canvas-toolbox.before-nested/` and gitignored. Its course section's five flat
+  commands were named, not rewritten.
+- Found by the rehearsal: `demo-master` held 140 files from an early setup that copied the whole
+  toolkit, unrecorded in the `.gitignore` block. The move now names files that byte-match a
+  version the toolkit shipped and removes them only with `--remove-old-copies` (all 140 checked
+  against the toolkit's history afterwards). A handoff and `.gitattributes` in the other folder
+  matched too but are committed by the course, so files the course has committed are never
+  counted.
+- Windows 11 (Git for Windows 2.47.0, run as the VM's system account, which can make symlinks):
+  same result, and the update also replaced the copy's pre-#467 guardian launch line. Not
+  exercised on Windows: the marked-copy fallback for skills (no symlink privilege) and a rename
+  refused because a file is open (covered by a test: nothing changes).
 
 ## Testing ladder
 

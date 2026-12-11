@@ -528,6 +528,8 @@ After any write, GET the affected resource and verify the change took. L5 (quiz 
 
 Use `per_page=100` for list reads (U1 in canvas_api_knowledge). Add request timeouts (the toolkit uses 20-30s). Don't hammer Canvas — every tool here paginates and respects `Retry-After` headers when they appear.
 
+**Canvas says "slow down" with a 403, not a 429, by default (#574).** Canvas's request throttle (`app/middleware/request_throttle.rb`) is a leaky bucket per token (high-water mark 600 cost units, draining 10 a second by default). Over it, Canvas answers `403 Forbidden (Rate Limit Exceeded)` with `X-Rate-Limit-Remaining: 0.0`, and 429 only where the school has turned on `request_throttle.send_429_response`. Every answer carries `X-Rate-Limit-Remaining` and `X-Request-Cost`. `_canvas_retry` treats that 403 as a 429 (pause and retry; a create is sent again, since the throttle refuses before handling it); any other 403 is a permission refusal. Seen on a real school instance (2026-12-05): a full read-only refresh of a 12-module course, sequential, ~72 s, met no slow-down answers and no dropped connections.
+
 ---
 
 ## Audit Indicators
@@ -774,6 +776,18 @@ When building a new Canvas-touching tool, run through this checklist:
 **How the toolkit handles it (2.21.17, #603):** `grader_push` (under the review hold), `grader_correct` and `grader_push_comments` (when the assignment posts manually, or the policy can't be read) read each target submission's `posted_at` before writing. They name every already-posted one, by key or user id, in the preview and again after sending, and they still send: the review was done before sending. `grader_push` leaves already-posted grades out of its "entered but not posted" count. `grader_post_policy --status` counts already-posted submissions, whatever their grading state (a resubmission over a posted grade reads `submitted`). Hiding them first is not done.
 
 **Provenance:** issue #603 (a hosted course: `grader_push --comments-only` and `grader_correct` under a hold reached students whose placeholder 0 was posted weeks earlier). Reproduced on the local Canvas (fake data), 2026-11-30, assignment 134: fake student 2 graded 1/4 under an automatic policy (posted), resubmitted, the assignment switched to manual with `grader_post_policy --hold`, then graded 3/4 with a comment via `grader_correct`. Reading as the student showed 3 and the new comment, with `posted_at` unchanged. Fake student 3, first graded during the hold, saw no score and no comment. `--status` reported 1 hidden. Issue #596 part 3.
+
+---
+
+### L52 — A new Classic Quiz shows correct answers unless told not to; quiz feedback needs the `_html` fields
+
+**What Canvas does:** `POST /courses/:id/quizzes` turns `show_correct_answers` on when the request doesn't name it, whatever the quiz it was copied from did. On a quiz question, the plain feedback fields (`correct_comments`, `incorrect_comments`, `neutral_comments`, per-answer `answer_comments`) are shown escaped, so HTML in them reaches students as literal tags; the `*_comments_html` and `answer_comments_html` fields are shown formatted.
+
+**Why it matters:** a quiz rebuilt through the toolkit from one that hides answers would show students the answers after they submit, and formatted feedback would arrive as raw markup.
+
+**How the toolkit handles it (2.27.21, #749, #750):** `canvas_shell_create` sends `show_correct_answers`, `shuffle_answers` and `scoring_policy` when a quiz draft names them and compares each with what Canvas returns, stopping with a plain message if one wasn't kept. It refuses a scoring policy on a one-attempt quiz before creating anything (Canvas's API docs say the policy applies only when `allowed_attempts` isn't 1; not checked live). `canvas_quiz_questions --update` sends the `_html` feedback fields alongside the plain ones.
+
+**Provenance:** chapmjs, PR #464 (2026-11-17), on a hosted course: a Classic Quiz created with `show_correct_answers: false` read back false, and 29 questions sent with HTML feedback read back intact.
 
 ---
 

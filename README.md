@@ -14,13 +14,6 @@ Built at BYU-Idaho. Designed for all instructors. Works with any Canvas institut
 
 > **Follow your institution's AI policy** — refer to and abide by your university's generative-AI policy when using this tool.
 
-> [!IMPORTANT]
-> **Canvas Toolbox 2.0 is under development on `feat/v2-agent-packaging`.** The branch currently
-> contains validated architecture and runtime-discovery evidence, but it is not yet a faculty beta
-> and should not be installed into an existing course repository. Maintainer testing is tracked in
-> [the v2 pilot guide](docs/V2_TESTING.md). The setup steps below remain the supported 1.x workflow
-> until that guide marks the v2 fresh-install and migration stages ready.
-
 ---
 
 # Getting started
@@ -42,7 +35,7 @@ An **IDE** ("integrated development environment") is the app you'll work in. Pic
 | If you… | Use | Free? | Download |
 |---|---|---|---|
 | **have no strong preference** *(the safe default)* | **Visual Studio Code** — the standard, with the largest selection of AI assistant extensions | yes | [code.visualstudio.com](https://code.visualstudio.com/) |
-| **want the AI to drive** *(and want a generous free option built in)* | **Antigravity IDE** — Google's agent-first IDE; Gemini AI is built in, no separate extension needed | yes (public preview, full Gemini 3 Pro, no usage limits announced) | [antigravityide.org](https://antigravityide.org/) |
+| **want the AI to drive** *(and want a generous free option built in)* | **Antigravity IDE** — Google's agent-first IDE; Gemini AI is built in, no separate extension needed | yes (free tier; paid tiers available) | [antigravity.google](https://antigravity.google/) |
 | **teach data science** *(R, Python, Quarto)* | **Positron** — Posit's data-science IDE, with a built-in AI assistant called *Positron Assistant* | yes | [positron.posit.co/download](https://positron.posit.co/download.html) |
 
 > ⚠️ **About Antigravity IDE:** it has Gemini built in and is **locked to Gemini** — you can't plug a ChatGPT, Claude, or Copilot subscription into it. Pick Antigravity if you're happy using Gemini (free now, paid tiers available). If you have a ChatGPT, Claude, or Copilot subscription you want to use, pick **Visual Studio Code** here and the matching extension in Step 2. Already prefer VS Code but have a Google/Gemini subscription? There is also an **Antigravity extension** for VS Code (Step 2), so you don't have to switch IDEs.
@@ -72,7 +65,7 @@ Use the subscription you **already have** so you don't pay twice. In your IDE, o
 | **Google / Gemini** *(Google AI subscription or free Gemini access)* | **Antigravity extension** *(Google)* | your Google account | [Antigravity](https://marketplace.visualstudio.com/items?itemName=Google.google-antigravity) |
 | **GitHub Copilot** | **GitHub Copilot** + **GitHub Copilot Chat** | your GitHub account | [Copilot](https://marketplace.visualstudio.com/items?itemName=GitHub.copilot) · [Copilot Chat](https://marketplace.visualstudio.com/items?itemName=GitHub.copilot-chat) |
 | **Local models (Ollama)** *(no subscription, no cloud, data stays on your machine)* | **Continue.dev** (preferred) — or **Cline** as an alternative — both open-source agentic extensions; configure with your local Ollama models | no account — set the Ollama backend in the extension's settings | [Continue](https://marketplace.visualstudio.com/items?itemName=Continue.continue) · [Cline](https://marketplace.visualstudio.com/items?itemName=saoudrizwan.claude-dev) · [Ollama](https://ollama.com) |
-| **None of those** | Use **Antigravity IDE** instead of VS Code (from Step 1) — it's free, no extension to install, Gemini is built in | a Google account | [antigravityide.org](https://antigravityide.org/) |
+| **None of those** | Use **Antigravity IDE** instead of VS Code (from Step 1) — it's free, no extension to install, Gemini is built in | a Google account | [antigravity.google](https://antigravity.google/) |
 
 > 💡 **A common mix-up:** GitHub Copilot is a *separate* Microsoft/GitHub subscription — it does **not** connect to a ChatGPT account, even though they're both AI tools. If you have ChatGPT Plus, install **Codex** (first row). If you have Copilot, install **Copilot** (third row). Each is tied to its own account.
 
@@ -92,25 +85,33 @@ Use the subscription you **already have** so you don't pay twice. In your IDE, o
 
 [🎥 Watch the Step 3 video](https://youtu.be/b1gys2PPY7w)
 
-> *"Help me set up Canvas Toolbox for my Canvas course. Please clone https://github.com/chaz-clark/canvas-toolbox into this folder, run `cb-init` to bootstrap everything, and walk me through filling in my Canvas credentials when it pauses."*
+> *"Help me set up Canvas Toolbox for my Canvas course. Please clone https://github.com/chaz-clark/canvas-toolbox into a `canvas-toolbox` folder inside this folder (not into this folder itself), run its setup (`./canvas-toolbox/bin/cb-init`, or `./canvas-toolbox/bin/cb-init.cmd` on Windows) to bootstrap everything, and walk me through filling in my Canvas credentials when it pauses. Setup asks before some of its steps: tell me what they'll set up, and once I say yes, run it again with `--yes`."*
 
-> 💡 **If setup stalls:** the assistant needs **Git** to clone. If Git isn't installed, have it install Git for you (Windows: `winget install --id Git.Git -e`; Mac: `xcode-select --install`) — don't let it download a ZIP or run `git init` instead, because that folder can't be updated later. If a command fails with a permissions error, tell the assistant to run it again with full access (outside the sandbox) and approve the prompt.
+> 💡 **If setup stalls:** the assistant needs **Git** to clone. If Git isn't installed, have it install Git for you (Windows: `winget install --id Git.Git -e`; Mac: `xcode-select --install`). On a Mac this opens a window where you click **Install**, then downloads for several minutes; wait for it to finish. On Windows, close and reopen your editor (VS Code, Antigravity or Positron) afterwards so it finds Git. Don't let it download a ZIP or run `git init` instead, because that folder can't be updated later. If a command fails with a permissions error, tell the assistant to run it again with full access (outside the sandbox) and approve the prompt.
 
-That's it. `cb-init` is our one-command bootstrap — it installs `uv` and Python, writes a `.env` stub, syncs dependencies, smoke-tests your Canvas API token, and is **idempotent** (safe to re-run). You'll just need to provide three pieces of information when it asks:
+That's it. `cb-init` is our one-command bootstrap — on a new computer it installs `uv` first (Mac or Windows; nothing to install beforehand), then Python, writes a `.env` stub, syncs dependencies, smoke-tests your Canvas API token, and is **idempotent** (safe to re-run). You'll just need to provide three pieces of information when it asks:
 
 - **Course ID** — the number after `/courses/` in your Canvas course URL
 - **API token** — Canvas → Account → Settings → Approved Integrations → New Access Token (requires instructor or admin role). The assistant opens a small password window for you to paste it into; never paste a token into the chat.
 - **Institution URL** — your Canvas login address (e.g., `https://your-institution.instructure.com`)
 
-Total time on a fresh machine: ~5 minutes (most of it is the agent installing dependencies in the background).
+Total time on a new computer: a few minutes. Setup downloads about 300 MB (a minute or two on a typical connection); installing Git first, if needed, adds several minutes, and getting your token takes a minute or two more.
 
-> 🚀 **Performance for large courses (100+ students or assignments):** Some tools have optional Rust implementations that provide 10-100x speedup. Run `cb-init --with-rust` instead of `cb-init` to enable these optimizations (~500 MB install, 2-5 minutes). Optional in v1.5.x, will become required in v2.x. See [Rust migration strategy](docs/proposals/rust-migration-3-phase-strategy.md) for details.
+> 🚀 **Performance for large courses (100+ students or assignments):** Some tools have optional Rust implementations that provide 10-100x speedup. Run `cb-init --with-rust` instead of `cb-init` to enable these optimizations (~500 MB install, 2-5 minutes). Optional, and most courses never need it. See [Rust migration strategy](docs/proposals/rust-migration-3-phase-strategy.md) for details.
 
 ---
 
 ## Step 4 — How to use it
 
 [🎥 Watch the Step 4 video](https://youtu.be/qSsKr4T7SVY)
+
+Just ask your assistant in plain words. Three to start with:
+
+- *"Bring my Canvas course into this folder so I can start working with it."*
+- *"Run a course health audit."*
+- *"Help me grade the KC1 assignment."* (with your assignment's name)
+
+More in [What you can ask your AI agent to do](#what-you-can-ask-your-ai-agent-to-do).
 
 ---
 
@@ -120,7 +121,9 @@ Hand them your course ID and Canvas address. Don't send your token: when setup r
 
 ---
 
-> **Already have an older canvas-toolbox setup?** Ask your agent to run `python3 canvas-toolbox/scaffold/migrate_to_clone_layout.py` — it dry-runs by default, reports what it would change, and only writes when you re-run with `--apply`.
+> **Already set up?** Ask your assistant: *"Update Canvas Toolbox in this course folder."* It tells you what will change before it changes anything.
+>
+> **No `canvas-toolbox` folder inside your course folder?** Your course folder uses the older flat layout, where the toolkit's files sit directly in the course folder. It keeps working and updates the same way. To switch it to the nested layout the steps above set up, ask: *"Move this course folder to the nested layout."* You'll see what will change and be asked first. Details for your assistant: [docs/UPGRADING.md](docs/UPGRADING.md).
 
 ---
 
@@ -164,7 +167,7 @@ git merge upstream/main
 
 # If uv.lock conflicts, prefer upstream version
 git checkout --theirs uv.lock
-uv sync  # Re-sync dependencies
+uv sync --group dev  # Re-sync dependencies (--group dev keeps pytest, ruff, pre-commit)
 ```
 
 **Contributing back:**
@@ -192,8 +195,9 @@ git restore uv.lock
 # Then pull/merge upstream
 git fetch upstream && git merge upstream/main
 
-# Re-sync dependencies (regenerates uv.lock with your local uv version)
-uv sync
+# Re-sync dependencies (regenerates uv.lock with your local uv version;
+# --group dev keeps pytest, ruff, pre-commit)
+uv sync --group dev
 ```
 
 **Alternative:** If you rarely pull upstream updates and want to avoid this workflow, you can `.gitignore` the version stamp in `uv.lock`. However, this isn't recommended because `uv.lock` is meant to be committed for reproducible builds.
@@ -701,9 +705,14 @@ Voting is anonymous, no GitHub account needed. Votes help prioritize development
 
 ## Managing multiple courses
 
-When running 4+ courses, consistent naming conventions help teams stay organized. Here are recommended patterns:
+**One course = one folder = one `.env` = one editor window.** Teaching several courses means several course folders, each set up on its own and opened in its own window. The toolkit refuses to change Canvas from a folder that holds several courses, because the assistant can only load a course's rules and safeguards from the folder you opened.
 
-### Repository/directory naming
+- **Each course folder** holds its own `.env` with that course's settings (`CANVAS_COURSE_ID` and the rest). Never keep several `.env` files in one folder or switch between them.
+- **Your Canvas token is shared.** It lives once in the token file in your user folder (`~/.canvas/config`), and every course folder on the computer uses it. Setup saves it there through a small password window; you never paste it into chat or into a course's `.env`.
+- **Working on two courses at once?** Open each course folder in its own window. Each assistant then sees only its own course.
+- **A Master, a Blueprint and Course Sections of one course** are set in that course folder's `.env` (`MASTER_COURSE_ID`, `BLUEPRINT_COURSE_ID`, `S1_COURSE_ID`, …). That's one course with several copies, not several courses.
+
+### Naming course folders
 
 **Pattern:** `{prefix}-{course_number}_{term}`
 
@@ -720,52 +729,6 @@ DS-250_F24-ONLN/     # Fall 2024, online section
 - Department prefix groups related courses
 - Underscore separates course from term (readable at a glance)
 - Optional suffix for section variants (-ONLN, -002, -CAMPUS)
-
-### Environment variable naming (in `.env`)
-
-When managing multiple `.env` files:
-
-```bash
-# .env.pubh610-f24
-CANVAS_COURSE_ID=427808
-CANVAS_SANDBOX_ID=402262
-
-# .env.pubh612-s25
-CANVAS_COURSE_ID=428101
-CANVAS_SANDBOX_ID=402262  # Same sandbox, different production course
-```
-
-**Workflow:** Symlink the active course's `.env` file:
-```bash
-ln -sf .env.pubh610-f24 .env
-```
-
-### Git branch naming for course-specific work
-
-When working on features for specific courses:
-```
-pubh610/fix-week3-quiz    # Course-specific fix
-pubh612/add-module4       # Course-specific content
-shared/update-syllabus    # Cross-course change
-```
-
-### Multi-course monorepo layout (advanced teams)
-
-For teams managing 10+ courses in one repo:
-```
-courses/
-  pubh610-f24/
-    content/
-    grading/
-  pubh612-s25/
-    content/
-    grading/
-shared/
-  lib/
-  templates/
-```
-
-**Tradeoff:** Monorepo scales better for shared tooling but increases merge complexity. Recommended for teams with dedicated DevOps support.
 
 ---
 

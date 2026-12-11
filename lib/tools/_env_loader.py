@@ -57,11 +57,20 @@ WHY A HELPER VS. INLINING
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
 
-GLOBAL_CONFIG = Path.home() / ".canvas" / "config"
+# #723: CB_TOKEN_FILE_OFF (any value) turns the token file off for this process and every
+# process it starts (the unit tests set it). The path then never exists and can't
+# be created, since its parent is this module's own file: nothing is read from it
+# and nothing written to it. The switch can only turn the file off, never point
+# tools at another file.
+TOKEN_FILE_OFF = "CB_TOKEN_FILE_OFF"
+GLOBAL_CONFIG = (Path(__file__).resolve() / "token-file-off" / "config"
+                 if os.environ.get(TOKEN_FILE_OFF)
+                 else Path.home() / ".canvas" / "config")
 
 # What the GLOBAL file is allowed to supply. An allowlist, not a denylist: a
 # denylist would have to be extended for every future per-course key (S3_COURSE_ID,
@@ -104,7 +113,7 @@ def _global_values() -> tuple[dict, list[str]]:
 def global_config_problems() -> list[str]:
     """Human-readable warnings about ~/.canvas/config — for tools to surface rather
     than swallow. Never raises; a credential file problem must not brick a tool."""
-    out = []
+    out: list[str] = []
     if not GLOBAL_CONFIG.is_file():
         return out
     try:
@@ -166,6 +175,8 @@ def load_env() -> Path | None:
         return None
 
     loaded: Path | None = None
+    import os
+    token_before = os.environ.get("CANVAS_API_TOKEN", "").strip()
 
     # 1. CWD-anchored upward walk (python-dotenv's built-in)
     #    Documented invocation pattern: operator runs from course-repo root,
@@ -189,7 +200,7 @@ def load_env() -> Path | None:
     # 3. Global fallback — only for keys still missing or empty, and only the
     #    allowlisted ones. Applied key-by-key rather than via load_dotenv() on the
     #    file, so an unexpected key in there can never reach the environment.
-    import os
+    course_env_token = not token_before and bool(os.environ.get("CANVAS_API_TOKEN", "").strip())
     allowed, _ = _global_values()
     for key in GLOBAL_KEYS:
         if not os.environ.get(key) and allowed.get(key):
@@ -198,6 +209,20 @@ def load_env() -> Path | None:
     if loaded is not None:
         _check_toolkit_staleness(loaded.parent)
         _check_commit_hygiene(loaded.parent)
+        try:  # #783: every session hears that automatic mode is on
+            from automatic_mode import notice, refuse_if_stale, refuse_without_codex_pass
+            if line := notice(loaded.parent):
+                print(line, file=sys.stderr)
+            refuse_if_stale(loaded.parent, sys.argv)  # #784
+            refuse_without_codex_pass(loaded.parent, sys.argv)  # #784 review
+        except ImportError:
+            pass
+
+    try:  # #803: a refused token is said in plain words, with the way to replace it
+        import _token_watch
+        _token_watch.install(course_env_token=course_env_token)
+    except ImportError:
+        pass
 
     return loaded
 
@@ -219,11 +244,56 @@ _UPDATE_NOTICE = (
     "whether to update now; if yes, run `uv run python lib/tools/cb_flatten.py "
     "--pull --apply` from the course root."
 )
+# #705: nested course folders (toolkit in a visible subfolder) got no notice at all.
+_UPDATE_NOTICE_NESTED = (
+    "canvas-toolbox: an update is available. AGENT: tell the instructor and ask "
+    "whether to update now; if yes, run `uv run {project}python {kit}/lib/tools/cb_update.py "
+    "--pull --apply` from the course folder."
+)
 
 
-def _check_toolkit_staleness(course_root: Path) -> None:
-    """A one-line, at-most-daily nudge that the hidden `.canvas-toolbox/` clone
-    is behind its remote. FAILS OPEN, UNCONDITIONALLY: a staleness notice must
+def _project_flag(course_root: Path, kit: str) -> str:
+    """`--project <kit> ` when the course folder has its own pyproject.toml, where a
+    bare `uv run` would use the course's environment (#719); else ''."""
+    return f"--project {kit} " if (course_root / "pyproject.toml").is_file() else ""
+
+
+def nested_update_notice(course_root: Path, kit: str) -> str:
+    return _UPDATE_NOTICE_NESTED.format(kit=kit, project=_project_flag(course_root, kit))
+
+
+_RULES_NOTICE = (
+    "canvas-toolbox: the rules in this course folder's AGENTS.md come from v{old}, but "
+    "the toolkit is v{new}. AGENT: tell the instructor and ask whether to bring them up "
+    "to date now; if yes, run `uv run {project}python {kit}/lib/tools/cb_update.py --apply` from "
+    "the course folder."
+)
+
+
+def _check_rules_copy(course_root: Path, kit: Path) -> None:
+    """#705 (Q4): a nested course folder's AGENTS.md records the toolkit version its
+    copy of the rules came from. A different version (e.g. after a `git pull` by
+    hand in the toolkit folder) gets a notice: updates rewrite the copy, a tool run
+    never does (never update silently, never mid-task). Local only; fails open."""
+    try:
+        import re
+        text = (course_root / "AGENTS.md").read_text(encoding="utf-8")
+        m = re.search(r"<!-- canvas-toolbox:copy v(\S+) ", text)
+        if not m:
+            return
+        from __toolbox_version__ import __version__
+        if m.group(1) != __version__:
+            print(_RULES_NOTICE.format(old=m.group(1), new=__version__, kit=kit.name,
+                                       project=_project_flag(course_root, kit.name)),
+                  file=sys.stderr)
+    except Exception:  # noqa: BLE001 — a notice must never break a tool run
+        pass
+
+
+def _check_toolkit_staleness(course_root: Path, kit: Path | None = None) -> None:
+    """A one-line, at-most-daily nudge that the toolkit is behind its remote: the
+    hidden `.canvas-toolbox/` clone (flat) or the visible toolkit folder (nested,
+    #705, which also checks the course AGENTS.md's copy of the rules). FAILS OPEN, UNCONDITIONALLY: a staleness notice must
     never become a reason a tool run breaks, hangs, or blocks — this can only
     ever print an extra line or do nothing.
 
@@ -243,10 +313,22 @@ def _check_toolkit_staleness(course_root: Path) -> None:
     synced, so nothing here can ever register as a change to either repo."""
     clone = course_root / ".canvas-toolbox"
     git_dir = course_root / ".git"
-    marker = git_dir / _STALENESS_MARKER
+    notice = _UPDATE_NOTICE
     try:
-        if not clone.is_dir() or not git_dir.is_dir():
+        if not clone.is_dir():
+            # Nested (#705): this file sits in <course>/<toolkit>/lib/tools. The
+            # marker goes in the course's .git, or the toolkit's own .git when the
+            # course folder isn't a git repo (never in a working tree either way).
+            kit = kit or Path(__file__).resolve().parents[2]
+            if kit.parent.resolve() != course_root.resolve() or not (kit / ".git").is_dir():
+                return
+            clone, notice = kit, nested_update_notice(course_root, kit.name)
+            _check_rules_copy(course_root, kit)
+            if not git_dir.is_dir():
+                git_dir = kit / ".git"
+        if not git_dir.is_dir():
             return
+        marker = git_dir / _STALENESS_MARKER
         if marker.is_file():
             import time
             age_days = (time.time() - marker.stat().st_mtime) / 86400
@@ -261,7 +343,7 @@ def _check_toolkit_staleness(course_root: Path) -> None:
                         ["git", "-C", str(clone), "rev-parse", "HEAD"],
                         capture_output=True, text=True, timeout=3)
                     if here.returncode == 0 and here.stdout.strip() != known:
-                        print(_UPDATE_NOTICE, file=sys.stderr)
+                        print(notice, file=sys.stderr)
                 return
 
         import subprocess
@@ -279,7 +361,7 @@ def _check_toolkit_staleness(course_root: Path) -> None:
         remote_sha = remote.stdout.split()[0] if remote.stdout.strip() else ""
         if remote_sha and remote_sha != local.stdout.strip():
             marker.write_text(remote_sha, encoding="utf-8")  # remembered: behind
-            print(_UPDATE_NOTICE, file=sys.stderr)
+            print(notice, file=sys.stderr)
     except Exception:  # noqa: BLE001 — a staleness check must never break a tool run
         pass
 
@@ -387,13 +469,17 @@ def force_utf8_console() -> None:
 
     # Reconfigure stdout and stderr to UTF-8 encoding
     # This mirrors the behavior of PYTHONUTF8=1 environment variable
-    import io
-
-    if sys.stdout is not None:
-        sys.stdout = io.TextIOWrapper(
-            sys.stdout.buffer, encoding="utf-8", errors="replace", line_buffering=True
-        )
-    if sys.stderr is not None:
-        sys.stderr = io.TextIOWrapper(
-            sys.stderr.buffer, encoding="utf-8", errors="replace", line_buffering=True
-        )
+    # reconfigure() changes the encoding IN PLACE. Wrapping .buffer in a NEW
+    # TextIOWrapper (the old approach) left two wrappers sharing one buffer; when
+    # either was garbage-collected it closed that buffer, which on Windows broke
+    # pytest's output capture ("I/O operation on closed file") for every test that
+    # calls a tool's main() (#751). A stream that can't be reconfigured is left as
+    # it is: never wrap it a second time.
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name)
+        if stream is None or not hasattr(stream, "reconfigure"):
+            continue
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+        except (ValueError, OSError):
+            pass

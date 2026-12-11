@@ -5,7 +5,8 @@ by Chaz Clark, under its MIT license; the original `LICENSE` and copyright notic
 are kept unchanged. Published at
 [scottdouglasrey/canvas-toolbox](https://github.com/scottdouglasrey/canvas-toolbox).
 
-Last merged upstream version is **2.24.0** (`v2.24.0`, commit `357c356546fb`).
+Last merged upstream version is **2.37.1** (commit `3688c62`), merged 2026-12-11.
+The fork's own version is the upstream version plus `+admin.N`.
 
 `origin` is this fork's GitHub repo. `upstream` is the original toolbox's
 download-only Git connection, with its push URL set to `DISABLE`. A course
@@ -107,10 +108,14 @@ change.
 | `lib/tools/cb_enter_token.py` | Require owner-only permissions before the editor fallback opens the token file and remind users to set an expiration date. |
 | `lib/tools/cb_init.py` | Add flat installation into a specified course folder using the local checkout. |
 | `lib/tools/cb_flatten.py`, `lib/tools/merge_cleanup.py` | Install from local `main`, use the compact constitution, honor the optional skill choice, preserve course guidance during merges, and enforce the pilot toolbox freeze. |
-| `lib/tools/cb_update.py` | Route flat updates through the local-source installer, including approved pilot fixes, and honor the optional Canvas token check setting. |
+| `lib/tools/cb_update.py` | Route flat updates through the local-source installer, including approved pilot fixes, and honor the optional Canvas token check setting. List the fork's skills in `SKILLS` so nested installs link them. |
 | `lib/tools/export_imscc.py` | Use the shared token, verify the cartridge, and record the source course and export for the archive checklist. |
-| `lib/tools/canvas_sync.py` | Reconcile before sending course content, scope targeted conflicts, support reviewed overwrites, and check mirror equality for project milestones. Provide single-attempt reviewed body writes for multi-course changes and distinguish confirmed updates in the log. |
-| `lib/tools/grade_guardian.py`, `lib/tools/README.md` | Register the multi-course tool as an approval-gated Canvas writer. |
+| `lib/tools/canvas_sync.py` | Reconcile before sending course content, scope targeted conflicts, support reviewed overwrites, and check mirror equality for project milestones. Provide single-attempt reviewed body writes for multi-course changes and distinguish confirmed updates in the log. Since 2.37.1, one target rule (`_matches_update_target`, built on upstream's whole-name matching, #816) serves both updates and reconciliation. |
+| `lib/tools/grade_guardian.py`, `lib/tools/README.md` | Register the multi-course tool as an approval-gated Canvas writer. Keep it out of automatic mode: a change across several courses always asks. |
+| `lib/tools/course_agents_md.py` | Nested course folders also get the compact course rules (`scaffold/COURSE_AGENTS.md`). |
+| `distribution/manifest.yaml` | Ship `knowledge/course_lifecycle.md` and `knowledge/course_operations.md`, which the compact course rules link to. |
+| `agent-packages/course-design/manifest.yaml` | Declare the fork's skills and tools, each with a one-sentence summary, skill and Canvas route. |
+| `lib/tests/test_course_constitution_704.py`, `lib/tests/test_course_agents_md_705.py`, `lib/tests/test_cb_init.py`, `lib/tests/test_cb_update.py`, `lib/tests/test_canvas_route_814.py` | Expect the compact course rules, the fork's skills, and the multi-course tool's route. |
 | `lib/tools/canvas_course_guard.py` | Refuse course-content writes to confirmed Blueprint children and require each pilot Canvas write to use the target course's own folder. One-student interventions and incomplete course checks follow upstream behavior. |
 | `lib/tests/test_accommodation_guard.py` | Verify that an allowed one-student intervention names the Blueprint child course in its advisory. |
 | `lib/tests/test_cb_flatten.py` | Verify local installation, local updates and refusal of network sources. |
