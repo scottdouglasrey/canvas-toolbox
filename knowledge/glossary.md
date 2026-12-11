@@ -11,6 +11,20 @@ A local copy of the Canvas Toolbox for an instructional designer with Canvas
 administrator access. It installs its tooling into separate local course folders
 and uses stricter rules for Blueprint-associated Course Sections.
 
+**Course workspace**
+The local folder containing `Projects/`, `Quick Changes/`, `_Archive/`, and the
+`PROJECTS.md` overview. Each course inside it has its own course folder and Git
+history.
+
+**Project status block**
+The YAML front matter in a project or Quick Changes README. It records the stage,
+the Canvas courses and their roles, the pilot details, the toolbox version and
+the last updated date. The project overview reads it from there.
+
+**Quick Changes**
+A workspace folder for smaller course requests, with one reusable folder per
+Canvas course and status `open` or `done`.
+
 ### People
 
 **User**:

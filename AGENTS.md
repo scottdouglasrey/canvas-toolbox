@@ -224,6 +224,9 @@ ID and follow the existing course check.
   a Git remote to a course folder. The approved off-computer copies are Canvas
   (the Master), Canvas exports and Git bundles the user saves to university-approved
   storage. Keep the toolbox code local until the user authorizes a remote for it.
+- Set up development projects and Quick Changes through the project setup skill.
+  Open course folders individually and find the project README and change log from
+  there. [Project setup skill](skills/project-setup/SKILL.md)
 - Keep the Canvas token only in `~/.canvas/config` and course settings in `.env`.
   Never read or display the token file, put a token in chat or logs, or open the token
   file in an editor with AI access. A toolkit tool may use the token in-process.

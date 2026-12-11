@@ -84,6 +84,8 @@ def scan_source(source: str) -> Counter:
     counts: Counter = Counter()
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in skip:
+            if node.value == "Canvas Course Repos":
+                continue  # The name of the admin fork's workspace folder on disk.
             text = GIT_HOOK.sub("", node.value)
             for word, (pattern, _) in RETIRED.items():
                 counts[word] += len(pattern.findall(text))
@@ -117,6 +119,10 @@ def test_scanner_ignores_git_identifiers_and_docstrings():
            '    print("pass --push to grader_push.py")\n'
            '    return ".claude/ferpa_zone2.txt"\n')
     assert scan_source(src) == {}
+
+
+def test_scanner_ignores_the_fixed_admin_workspace_folder_name():
+    assert scan_source('WORKSPACE_NAME = "Canvas Course Repos"') == {}
 
 
 def test_every_retired_word_is_on_a_glossary_avoid_list():

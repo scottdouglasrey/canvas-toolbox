@@ -13,6 +13,8 @@ skills:
   path: skills/course-build
 - id: reconcile-canvas
   path: skills/reconcile-canvas
+- id: project-setup
+  path: skills/project-setup
 - id: improve
   path: skills/improve
 - id: scheduled-peer-review

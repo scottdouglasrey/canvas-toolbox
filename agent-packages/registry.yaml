@@ -9,6 +9,7 @@ packages:
   - audit
   - course-build
   - reconcile-canvas
+  - project-setup
   - improve
   - scheduled-peer-review
   tool_count: 46

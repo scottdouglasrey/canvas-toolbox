@@ -974,18 +974,24 @@ def _check_env():
         sys.exit(1)
 
 
+def pull_complete_course() -> None:
+    """Run the regular pull with strict checks in a new or temporary course folder."""
+    global _RECONCILING
+    previous = _RECONCILING
+    _RECONCILING = True
+    try:
+        cmd_init()
+    finally:
+        _RECONCILING = previous
+
+
 def reconciliation_snapshot() -> tuple[dict, dict[str, bytes]]:
     """Reuse the regular pull in an empty temporary folder, with no partial reads."""
-    global _RECONCILING
     with TemporaryDirectory() as mirror, chdir(mirror), redirect_stdout(StringIO()):
-        _RECONCILING = True
-        try:
-            cmd_init()
-            index = _load_index()
-            files = {path: Path(path).read_bytes() for path in index["mirror_hashes"]}
-            return index, files
-        finally:
-            _RECONCILING = False
+        pull_complete_course()
+        index = _load_index()
+        files = {path: Path(path).read_bytes() for path in index["mirror_hashes"]}
+        return index, files
 
 
 def _course_metadata(course: dict, late_policy_resp: dict | list) -> dict:
@@ -1070,9 +1076,9 @@ def cmd_init():
     referenced_by: dict = {}  # {canvas_file_id: [content_filepath, ...]}
 
     # Course metadata + Syllabus
-    course = _get(f"/courses/{course_id}?include[]=syllabus_body")
+    course = _get(f"/courses/{course_id}?include[]=syllabus_body" + ("&include[]=term" if _RECONCILING else ""))
     if _RECONCILING and (not isinstance(course, dict) or str(course.get("id")) != str(course_id)):
-        raise ValueError("Canvas did not confirm the course requested for reconciliation.")
+        raise ValueError("Canvas did not confirm the requested course.")
     COURSE_DIR.mkdir(exist_ok=True)
     COURSE_SRC_DIR.mkdir(exist_ok=True)
     Path("course_ref").mkdir(exist_ok=True)
@@ -1084,6 +1090,8 @@ def cmd_init():
     course_text = _item_text("course_settings", course_meta)
     course_path.write_text(course_text, encoding="utf-8")
     index["course"] = course_meta  # summary in index for agent lookup
+    if isinstance(course.get("term"), dict):
+        index["course"]["term"] = course["term"].get("name")
     index["course_hash"] = _course_pushable_hash(course_path)  # late_policy + dates (#182)
     index["course_canvas_hash"] = _text_hash(course_text)
     print(f"Course: {course.get('name')}")
