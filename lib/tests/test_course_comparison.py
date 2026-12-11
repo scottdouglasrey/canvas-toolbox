@@ -7,7 +7,7 @@ import pytest
 
 import course_compare
 import project_setup
-from _project_layout import write_status
+from _project_layout import read_status, replace_status, write_status
 
 
 ADDRESS = "https://example.invalid"
@@ -75,6 +75,9 @@ def project(tmp_path):
 @pytest.mark.parametrize(("source", "role"), [(11, "dev"), (12, "master")])
 def test_project_compares_titles_and_types_without_matching_copied_ids(project, api, monkeypatch, capsys, source, role):
     replies, calls = api
+    status, _ = read_status(project)
+    next(row for row in status["courses"] if row["id"] == 20)["source_id"] = source
+    replace_status(project, status)
     source_link = f'<a href="{ADDRESS}/courses/{source}/pages/reading">Reading</a>'
     target_link = '<a href="/courses/20/pages/reading">Reading</a>'
     replies.update({
@@ -116,6 +119,17 @@ def test_unlisted_project_pair_never_reads_canvas(project, api, monkeypatch, cap
     monkeypatch.chdir(project / "Math dev (11)")
     assert course_compare.main(["project", "--source", "11", "--blueprint", "99"]) == 2
     assert "recorded in the same project" in capsys.readouterr().err
+    assert not calls
+
+
+def test_other_master_in_project_is_not_the_blueprints_source(project, api, monkeypatch, capsys):
+    _, calls = api
+    status, _ = read_status(project)
+    next(row for row in status["courses"] if row["id"] == 20)["source_id"] = 12
+    replace_status(project, status)
+    monkeypatch.chdir(project / "Math dev (11)")
+    assert course_compare.main(["project", "--source", "11", "--blueprint", "20"]) == 2
+    assert "source recorded" in capsys.readouterr().err
     assert not calls
 
 

@@ -16,9 +16,9 @@ from tempfile import TemporaryDirectory
 from _canvas_reconcile import _atomic_write, _hash, _items, _safe_paths, course_lock
 from _course_comparison import numeric_id, timestamp
 from _course_rebind import normalize_title
-from _project_layout import course_id, project_status, workspace_lock, workspace_path
+from _project_layout import blueprint_source, course_id, pilot_blueprint, project_status, workspace_lock, workspace_path
 from project_setup import _CanvasRead, _git
-from project_stage import _course_folder, _head, _mirror, _role
+from project_stage import _course_folder, _head, _mirror
 from quick_changes import _canvas_item, _due_dates
 
 
@@ -44,7 +44,8 @@ def _parts(folder: Path):
     if record is None or record[1]["stage"] != "pilot":
         raise ValueError("Open a Dev or Blueprint course folder for a project in the pilot stage.")
     project, status = record
-    dev_id, bp_id = (str(_role(status, role)["id"]) for role in ("dev", "blueprint"))
+    entry = pilot_blueprint(status, status.get("pilot_term"))
+    dev_id, bp_id = str(blueprint_source(status, entry)["id"]), str(entry["id"])
     if course_id(folder) not in {dev_id, bp_id}:
         raise ValueError("Open the pilot project's Dev or Blueprint course folder.")
     return project, dev_id, bp_id

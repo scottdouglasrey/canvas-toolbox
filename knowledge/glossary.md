@@ -18,13 +18,16 @@ history.
 
 **Project status block**
 The YAML front matter in a project or Quick Changes README. It records the stage,
-the Canvas courses and their roles, the pilot details, the toolbox version and
+the Canvas courses, their roles and modalities, the pilot details, the toolbox version and
 the last updated date. The project overview reads it from there.
+
+**Modality**
+Online or campus, confirmed with the instructor from the Canvas course name.
 
 **Section (project course role)**
 A live Canvas course, such as a pilot course, a Blueprint child, or a live course
 that fills none of the other project roles. The status block records its ID, name,
-and term. A section is mirrored only on request.
+term, and modality. A section is mirrored only on request.
 
 **Quick Changes**
 A workspace folder for smaller course requests, with one reusable folder per

@@ -5,7 +5,7 @@ description: Compare Canvas with its local copy, a Dev or Master course with its
 
 # Compare courses
 
-Use one course folder per thread. Work from the Blueprint or the selected Dev
+Follow the [course lifecycle](../../knowledge/course_lifecycle.md). Use one course folder per thread. Work from the Blueprint or the selected Dev
 or Master folder for the project. Confirm the course IDs the user wants to
 compare before reading their content.
 
@@ -13,8 +13,8 @@ compare before reading their content.
   `uv run python lib/tools/canvas_sync.py --reconcile` and report the results
   using the [reconciliation skill](../reconcile-canvas/SKILL.md). Use the
   comparison without a refresh when the user asks for a report.
-- For **Dev or Master versus its Blueprint**, use the two IDs and roles in the
-  project README. Run
+- For **Dev or Master versus its Blueprint**, use the source and semester Blueprint recorded in the project README.
+  The Master and Blueprint are independent Canvas courses. Run
   `uv run python lib/tools/course_compare.py project --source <id> --blueprint <id>`.
   The report matches by title and type and flags ambiguous titles for review.
 - For **the Blueprint versus attached course sections**, open the Blueprint

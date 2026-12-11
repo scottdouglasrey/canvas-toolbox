@@ -43,7 +43,7 @@ def preview_canvas(monkeypatch):
             default = [{"id": 321, "blueprint_course": {"id": 43}}] if path.startswith("44/") else []
         else:
             assert kwargs["params"] == {"include[]": ["term", "total_students"]}
-            default = {"id": int(path), "name": f"Math course {path}", "course_code": "MATH 101",
+            default = {"id": int(path), "name": f"Math course {path} (Online)", "course_code": "MATH 101",
                        "term": {"name": "Fall 2027"}, "blueprint": path == "43",
                        "total_students": 18 if path in {"44", "45"} else 0}
         return responses.get(path, Response(default))
@@ -99,7 +99,7 @@ def workspace(tmp_path, monkeypatch, preview_canvas):
                 assert "term" in parse_qs(relative.query)["include[]"]
                 if identifier in failures:
                     return Response({"errors": []}, 401)
-                return Response({"id": int(identifier), "course_code": "MATH 101", "name": f"Math course {identifier}",
+                return Response({"id": int(identifier), "course_code": "MATH 101", "name": f"Math course {identifier} (Online)",
                                  "term": {"name": "Fall 2027"}, "syllabus_body": "<p>Course syllabus.</p>"})
             if path == f"/courses/{identifier}/modules":
                 return Response([{"id": 1, "name": "Week 1", "items": [
@@ -171,8 +171,8 @@ def test_project_setup_builds_one_git_folder_per_course_and_writes_overview(work
     assert status["stage"] == "planning" and status["toolbox_version"] == "2.27.0"
     assert status["pilot_instructor"] is None and status["pilot_term"] is None
     assert status["courses"] == [
-        {"id": 43, "role": "blueprint", "name": "Math course 43", "term": "Fall 2027"},
-        {"id": 42, "role": "dev", "name": "Math course 42", "term": "Fall 2027"},
+        {"id": 43, "role": "blueprint", "name": "Math course 43 (Online)", "term": "Fall 2027", "modality": "online"},
+        {"id": 42, "role": "dev", "name": "Math course 42 (Online)", "term": "Fall 2027", "modality": "online"},
     ]
     assert "Revise the practice activities." in body
     assert (project / "CHANGES.md").read_bytes() == b""
@@ -181,7 +181,7 @@ def test_project_setup_builds_one_git_folder_per_course_and_writes_overview(work
     check_repo(blueprint, "43")
     overview = (root / "PROJECTS.md").read_text(encoding="utf-8")
     assert "Projects/MATH%20101%20Redesign/README.md" in overview
-    assert "| planning |" in overview and "Math course 42 (42, dev)" in overview
+    assert "| planning |" in overview and "Math course 42 (Online) (42, dev)" in overview
     monkeypatch.chdir(dev)
     capsys.readouterr()
     assert project_status.main(["--locate"]) == 0
@@ -235,13 +235,25 @@ def test_pilot_preparation_adds_one_blueprint_without_reinitializing_dev(workspa
     status, _ = read_status(holder)
     replace_status(holder, {**status, "stage": "pilot-prep"})
     initial = git(holder / "MATH 101 Dev (42)", "rev-parse", "HEAD")
-    assert _confirm([*args, "--course", "43:blueprint", "--course", "44:section"], capsys) == 0
+    add = ["add-course", str(holder), "--course", "43:blueprint", "--from-course", "42"]
+    output, code = _preview(add, capsys)
+    assert "as the Course Master" in output and "Modality: online" in output
+    assert not (holder / "MATH 101 Blueprint Fall 2027 (43)").exists()
+    assert project_setup.main([*add, "--confirm", code, "--create-folder"]) == 2
+    assert read_status(holder)[0] == {**status, "stage": "pilot-prep"}
+    assert project_setup.main([*add, "--confirm", code]) == 0
+    assert pulls == ["42"]
+    assert read_status(holder)[0]["courses"][1]["source_id"] == 42
+    capsys.readouterr()
+    assert _confirm([*add, "--create-folder"], capsys) == 0
+    assert _confirm(["add-course", str(holder), "--course", "44:section"], capsys) == 0
+    assert not (holder / "MATH 101 Section Fall 2027 (44)").exists()
     assert pulls == ["42", "43"]
     assert git(holder / "MATH 101 Dev (42)", "rev-parse", "HEAD") == initial
     check_repo(holder / "MATH 101 Blueprint Fall 2027 (43)", "43")
     status, body = read_status(holder)
     assert status["stage"] == "pilot-prep"
-    assert [course["role"] for course in status["courses"]] == ["dev", "blueprint", "section"]
+    assert [course["role"] for course in status["courses"]] == ["master", "blueprint", "section"]
     assert "Keep the project brief." in body
 
 
@@ -253,6 +265,22 @@ def test_duplicate_quick_folder_is_not_replaced(workspace, capsys):
     note.write_text("Existing material\n", encoding="utf-8")
     assert _confirm(["quick", "--course", "42:dev", "--workspace", str(root)], capsys) == 2
     assert pulls == [] and note.read_text(encoding="utf-8") == "Existing material\n"
+
+
+def test_unknown_modality_must_be_confirmed_before_creating_folder(workspace, preview_canvas, capsys):
+    root, pulls, _ = workspace
+    _, replies = preview_canvas
+    replies["42"] = Response({"id": 42, "name": "Math", "course_code": "MATH 101", "term": None,
+                              "blueprint": False, "total_students": 0})
+    args = ["quick", "--course", "42:master", "--workspace", str(root)]
+    assert project_setup.main(args) == 0
+    text = capsys.readouterr().out
+    assert "needs confirmation" in text and "Confirmation code:" not in text
+    assert not root.exists()
+    args[2] = "42:master:campus"
+    assert _confirm(args, capsys) == 0
+    assert pulls == ["42"]
+    assert read_status(root / "Quick Changes/MATH 101 (42)")[0]["courses"][0]["modality"] == "campus"
 
 
 def test_workspace_cannot_be_inside_an_existing_git_repo(workspace):
@@ -268,12 +296,12 @@ def test_project_preview_reports_every_course_and_role_mismatch_without_creating
     args = ["project", "Redesign", "--course", "44:dev", "--course", "45:blueprint",
             "--course", "43:blueprint", "--workspace", str(root)]
     output, code = _preview(args, capsys)
-    assert "Math course 44 (44), code MATH 101, term Fall 2027" in output
+    assert "Math course 44 (Online) (44), code MATH 101, term Fall 2027" in output
     assert "Blueprint: no. Blueprint child: yes. Students enrolled: yes (18)." in output
     assert "this is a Blueprint child. Use section for a live child course." in output
-    assert "Math course 45 (45), code MATH 101, term Fall 2027" in output
+    assert "Math course 45 (Online) (45), code MATH 101, term Fall 2027" in output
     assert "requested Blueprint course is not a Blueprint parent" in output
-    assert "Math course 43 (43), code MATH 101, term Fall 2027" in output
+    assert "Math course 43 (Online) (43), code MATH 101, term Fall 2027" in output
     assert "Blueprint: yes. Blueprint child: no. Students enrolled: no." in output
     assert reads == [path for identifier in ("44", "45", "43")
                      for path in (identifier, f"{identifier}/blueprint_subscriptions")]
@@ -333,11 +361,11 @@ def test_project_records_sections_without_mirroring_and_can_add_one_later(worksp
     project = root / "Projects/MATH 101 Pilot"
     status, _ = read_status(project)
     assert status["courses"][1:] == [
-        {"id": 44, "role": "section", "name": "Math course 44", "term": "Fall 2027"},
-        {"id": 45, "role": "section", "name": "Math course 45", "term": "Fall 2027"},
+        {"id": 44, "role": "section", "name": "Math course 44 (Online)", "term": "Fall 2027", "modality": "online"},
+        {"id": 45, "role": "section", "name": "Math course 45 (Online)", "term": "Fall 2027", "modality": "online"},
     ]
     assert {p.name for p in project.iterdir()} == {"MATH 101 Dev (42)", "README.md", "CHANGES.md"}
-    assert "Math course 45 (45, section)" in (root / "PROJECTS.md").read_text(encoding="utf-8")
+    assert "Math course 45 (Online) (45, section)" in (root / "PROJECTS.md").read_text(encoding="utf-8")
     assert _confirm(args, capsys) == 0
     assert pulls == ["42"]
     readme = (project / "README.md").read_bytes()
@@ -369,7 +397,7 @@ def test_quick_changes_prepares_section_without_pulling_unless_requested(mirror,
     assert _confirm(args, capsys) == 0
     folder = root / "Quick Changes/MATH 101 (44)"
     assert read_status(folder)[0]["courses"] == [
-        {"id": 44, "role": "section", "name": "Math course 44", "term": "Fall 2027"},
+        {"id": 44, "role": "section", "name": "Math course 44 (Online)", "term": "Fall 2027", "modality": "online"},
     ]
     assert locate_course(folder) == (folder / "README.md", folder / "CHANGES.md")
     if mirror:

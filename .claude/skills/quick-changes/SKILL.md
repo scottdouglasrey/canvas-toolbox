@@ -11,6 +11,15 @@ folder and get the request, who requested it, and the reason. Use the
 requester's course role if a name is unnecessary. Keep student names out of
 the work and the change log.
 
+Read the [course lifecycle](../../knowledge/course_lifecycle.md). Ask whether the Blueprint model applies and
+confirm modality from the Canvas name. Use the project README for the
+Master and semester Blueprint, or ask the instructor for both IDs outside
+a project. For a live change during any semester using this model, plan the
+change in the Master and the current semester Blueprint. Reconcile, preview,
+approve, update and verify each course separately in its own folder. The
+instructor syncs the Blueprint manually. If an affected item's due date has
+passed, route that item to the Master only.
+
 1. Run `uv run python lib/tools/quick_changes.py check` before editing or
    preparing a mirror. If the course is a Blueprint child, stop and tell the
    user which Blueprint the change belongs in, or discuss the Master if
@@ -22,7 +31,7 @@ the work and the change log.
    items with the user. For an unmirrored section, ask before making the first
    mirror. Run the check again with `--item <exact-local-path>` for each
    affected item. If a due date has passed, tell the user which item is
-   affected and recommend changing the Master only. Stop on an API failure
+   affected and route it to the Master only. Stop on an API failure
    and follow [token renewal](../token-renewal/SKILL.md) for a 401.
 3. Make the approved local edits and build any Markdown into Canvas-ready
    content. Compare with Canvas and repeat the item check before sending. Show the user the

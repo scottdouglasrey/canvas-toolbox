@@ -224,6 +224,9 @@ ID and follow the existing course check.
   a Git remote to a course folder. The approved off-computer copies are Canvas
   (the Master), Canvas exports and Git bundles the user saves to university-approved
   storage. Keep the toolbox code local until the user authorizes a remote for it.
+- Use the [course lifecycle](knowledge/course_lifecycle.md) for Master, semester Blueprint,
+  section and modality decisions. Read pilot status from the project README or ask
+  the instructor when there is no project record.
 - Set up development projects and Quick Changes through the project setup skill.
   Open course folders individually and find the project README and change log from
   there. [Project setup skill](skills/project-setup/SKILL.md)
@@ -252,9 +255,8 @@ ID and follow the existing course check.
   own and let the user choose whenever the same item changed in both places.
   Commit local changes before updating Canvas and log each update in `CHANGES.md`.
   [Reconciliation skill](skills/reconcile-canvas/SKILL.md)
-- During a pilot, follow the project rules. Keep the toolkit version fixed unless
-  the user approves a named fix. After an approved update to the Dev course and
-  semester Blueprint, compare them. Flag changes that affect past due dates,
+- During a pilot, keep the toolkit version fixed unless the user approves a named fix.
+  Compare the Master and semester Blueprint after approved updates to both. Flag changes that affect past due dates,
   graded work with submissions or attempts, or content students can see.
   [Project stages skill](skills/project-stages/SKILL.md) · [Pilot changes skill](skills/pilot-changes/SKILL.md) · [Weekly pilot feedback skill](skills/pilot-meeting/SKILL.md)
 - Use the project archive checklist after completion. Wait for the user to

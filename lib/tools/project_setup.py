@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import chdir
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date
 from hashlib import sha256
 import json
@@ -23,7 +23,7 @@ import _canvas_retry
 from _env_loader import _global_values
 
 from _project_layout import (
-    ARCHIVE, PROJECTS, QUICK_CHANGES, ROLES, WORKSPACE_NAME, course_id, read_status,
+    ARCHIVE, MODALITIES, PROJECTS, QUICK_CHANGES, ROLES, WORKSPACE_NAME, course_id, read_status,
     refresh_overview, replace_status, status_entries, workspace_from, workspace_lock, workspace_path, write_status,
 )
 
@@ -35,6 +35,7 @@ INSTALL_ROOT = Path(__file__).resolve().parents[2]
 class CourseSpec:
     id: str
     role: str
+    modality: str | None = None
 
 
 @dataclass(frozen=True)
@@ -60,8 +61,11 @@ class SetupPlan:
     address: str
     courses: tuple[tuple[CourseSpec, CoursePreview], ...]
     mirror_sections: frozenset[str]
+    addition: tuple[str, dict, dict, bool] | None = None
 
     def creates_mirror(self, spec: CourseSpec) -> bool:
+        if self.addition is not None:
+            return self.addition[3]
         return spec.role != "section" or spec.id in self.mirror_sections
 
     def confirmation(self) -> str:
@@ -71,10 +75,17 @@ class SetupPlan:
 
 
 def _spec(text: str) -> CourseSpec:
-    identifier, _, role = text.partition(":")
-    if not re.fullmatch(r"[1-9][0-9]*", identifier) or role not in ROLES:
-        raise argparse.ArgumentTypeError(f"Use ID:role with one of {', '.join(ROLES)}.")
-    return CourseSpec(identifier, role)
+    identifier, _, role_and_modality = text.partition(":")
+    role, sep, modality = role_and_modality.partition(":")
+    if (not re.fullmatch(r"[1-9][0-9]*", identifier) or role not in ROLES
+            or (sep and modality not in MODALITIES)):
+        raise argparse.ArgumentTypeError(f"Use ID:role[:modality] with a role from {', '.join(ROLES)} and online or campus.")
+    return CourseSpec(identifier, role, modality or None)
+
+
+def _named_modality(name: str) -> str | None:
+    named = set(re.findall(r"\b(?:online|campus)\b", name.casefold()))
+    return next(iter(named)) if len(named) == 1 else None
 
 
 def _part(value: str) -> str:
@@ -231,6 +242,7 @@ def _show_preview(plan: SetupPlan) -> None:
         else:
             action = "record in the project README only"
         print(f"  Requested role: {spec.role}. Plan: {action}.")
+        print(f"  Modality: {spec.modality or 'needs confirmation. Specify online or campus for this course'}.")
         if spec.role != "section" and course.child:
             print("  Role check: this is a Blueprint child. Use section for a live child course.")
         if spec.role == "blueprint" and not course.blueprint:
@@ -239,7 +251,20 @@ def _show_preview(plan: SetupPlan) -> None:
             print("  Role check: this course is a Blueprint parent. Check whether the blueprint role fits.")
         if course.students and spec.role != "section":
             print("  Role check: this course already has students. Check whether the section role fits.")
-    print(f"Confirmation code: {plan.confirmation()}")
+    if plan.addition is not None:
+        _, before, after, _ = plan.addition
+        for course in after["courses"]:
+            previous = next((row for row in before["courses"] if row["id"] == course["id"]), None)
+            if previous and previous["role"] != course["role"]:
+                print(f"  Record {course['name']} ({course['id']}, {course['modality']}) as the Course Master.")
+            elif previous and previous.get("modality") != course.get("modality"):
+                print(f"  Record {course['name']} ({course['id']}) as {course['modality']}.")
+        for spec, _ in plan.courses:
+            entry = next((row for row in after["courses"] if str(row["id"]) == spec.id), {})
+            if "source_id" in entry:
+                print(f"  Record course {entry['source_id']} as the source of semester Blueprint {spec.id}.")
+    if all(spec.modality for spec, _ in plan.courses):
+        print(f"Confirmation code: {plan.confirmation()}")
 
 
 def _install(folder: Path, source: Path) -> None:
@@ -400,7 +425,7 @@ def _existing(lane: Path, plan: SetupPlan) -> tuple[Path | None, set[str]]:
             if candidates:
                 raise ValueError(f"The project already has an unrecorded folder for Canvas course {spec.id}.")
             continue
-        if not candidates and spec.role == "section":
+        if not candidates and spec.role in {"section", "blueprint"}:
             continue
         if len(candidates) != 1:
             raise ValueError(f"The existing project needs one verified folder for Canvas course {spec.id}.")
@@ -410,7 +435,8 @@ def _existing(lane: Path, plan: SetupPlan) -> tuple[Path | None, set[str]]:
 
 
 def _status(spec: CourseSpec, course: CoursePreview) -> dict:
-    return {"id": int(spec.id), "role": spec.role, "name": course.name, "term": course.term}
+    return {"id": int(spec.id), "role": spec.role, "name": course.name, "term": course.term,
+            "modality": spec.modality}
 
 
 def _setup(plan: SetupPlan) -> tuple[Path, str]:
@@ -435,8 +461,7 @@ def _setup(plan: SetupPlan) -> tuple[Path, str]:
             recorded = {str(course["id"]) for course in status["courses"]}
             added = [_status(spec, course) for spec, course in plan.courses if spec.id not in recorded]
             if added:
-                updated_status = {**status, "courses": [*status["courses"], *added],
-                                  "last_updated": date.today().isoformat()}
+                raise ValueError("Use add-course to confirm the new course and its project relationship.")
 
         anchor, anchor_course = min(plan.courses, key=lambda pair: ROLES.index(pair[0].role))
         label = anchor_course.code
@@ -499,6 +524,72 @@ def _publish_courses(staging: Path, project: Path, status: dict | None) -> None:
         raise
 
 
+def _addition(plan: SetupPlan, project: Path, args) -> SetupPlan:
+    record = read_status(project)
+    if record is None or project.parent != plan.root / PROJECTS:
+        raise ValueError("Choose an existing project with a valid README in the Projects folder.")
+    before, _ = record
+    spec, course = plan.courses[0]
+    if spec.modality is None:
+        return replace(plan, addition=(str(project), before, before, args.create_folder))
+    if spec.role == "blueprint" and (not course.blueprint or course.child):
+        _show_preview(plan)
+        raise ValueError("Choose a semester Blueprint confirmed by Canvas.")
+    courses = [dict(row) for row in before["courses"]]
+    recorded = next((row for row in courses if str(row["id"]) == spec.id), None)
+    entry = _status(spec, course)
+    if recorded and (recorded["role"] != spec.role or recorded.get("modality", spec.modality) != spec.modality):
+        raise ValueError("This course already has a different role or modality in the project README.")
+    if spec.role == "blueprint":
+        previous_source = str(recorded.get("source_id", "")) if recorded else ""
+        if previous_source and args.from_course and args.from_course != previous_source:
+            raise ValueError("This semester Blueprint already has a different source in the project README.")
+        requested = args.from_course or previous_source
+        sources = [row for row in courses if row["role"] in {"dev", "master"}
+                   and (not requested or str(row["id"]) == requested)
+                   and (row.get("modality") or _named_modality(row["name"]) or args.source_modality) == spec.modality]
+        if len(sources) != 1:
+            raise ValueError("Choose the Dev or Master course of the confirmed modality that the Blueprint was copied from.")
+        source = sources[0]
+        source.update(role="master", modality=spec.modality)
+        entry["source_id"] = int(source["id"])
+    if recorded:
+        recorded.update(entry)
+    else:
+        courses.append(entry)
+    after = {**before, "courses": courses, "last_updated": date.today().isoformat()}
+    return replace(plan, addition=(str(project), before, after, args.create_folder))
+
+
+def _add_course(plan: SetupPlan) -> Path:
+    location, before, after, create_folder = plan.addition
+    project = Path(location)
+    spec, course = plan.courses[0]
+    with workspace_lock(plan.root):
+        if project.is_symlink() or (record := read_status(project)) is None or record[0] != before:
+            raise ValueError("The project changed after the preview. Review it again.")
+        existing = [folder for folder in project.iterdir() if folder.name.endswith(f" ({spec.id})")]
+        if existing:
+            if len(existing) != 1 or not any(str(row["id"]) == spec.id for row in before["courses"]):
+                raise ValueError("Review the existing course folders before adding this course.")
+            _check_existing_course(existing[0], spec.id)
+        elif create_folder:
+            if before["stage"] == "pilot" and set(before.get("toolbox_revisions", {}).values()) != {plan.revision}:
+                raise ValueError("The pilot toolbox is frozen at another revision. Record the course without a folder.")
+            term = f" {course.term}" if course.term else ""
+            name = _folder_name(course.code, f"{spec.role.title()}{term} ({spec.id})")
+            with TemporaryDirectory(prefix=".project-course-", dir=plan.root) as temp:
+                staging = Path(temp)
+                folder = staging / name
+                mirror = _setup_course(folder, plan, spec)
+                _first_commit(folder, after["last_updated"], False, mirror, True)
+                _publish_courses(staging, project, after)
+        if not create_folder or existing:
+            replace_status(project, after)
+        refresh_overview(plan.root)
+    return project
+
+
 def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else argv
     if len(arguments) == 3 and arguments[0] == "_initial-pull":
@@ -509,8 +600,13 @@ def main(argv: list[str] | None = None) -> int:
     project.add_argument("name", help="project name")
     project.add_argument("--brief", default="", help="optional project brief for the README")
     quick = actions.add_parser("quick", help="prepare or reuse a Quick Changes course folder")
-    for action in (project, quick):
-        action.add_argument("--course", action="append", required=True, type=_spec, metavar="ID:ROLE",
+    addition = actions.add_parser("add-course", help="record a semester Blueprint or section in an existing project")
+    addition.add_argument("project", type=Path, help="existing project folder")
+    addition.add_argument("--create-folder", action="store_true", help="also install and mirror the course locally")
+    addition.add_argument("--from-course", metavar="ID", help="record the Dev or Master this Blueprint came from")
+    addition.add_argument("--source-modality", choices=MODALITIES, help="confirm a legacy source's unrecorded modality")
+    for action in (project, quick, addition):
+        action.add_argument("--course", action="append", required=True, type=_spec, metavar="ID:ROLE[:MODALITY]",
                             help="course ID and role (repeat for projects with several courses)")
         action.add_argument("--workspace", type=Path, help="course workspace, when different from the default")
         action.add_argument("--mirror-section", action="append", default=[], metavar="ID",
@@ -519,24 +615,36 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(arguments)
     try:
         source = _source()
-        root = workspace_path(args.workspace or workspace_from(Path.cwd()) or source.parent / WORKSPACE_NAME)
         quick = args.action == "quick"
-        if len({spec.id for spec in args.course}) != len(args.course) or (quick and len(args.course) != 1):
-            raise ValueError("Choose distinct Canvas courses, with exactly one course for Quick Changes.")
-        title = "" if quick else _part(args.name)
+        adding = args.action == "add-course"
+        project_path = args.project.expanduser() if adding else None
+        if adding and (project_path.is_symlink() or project_path.parent.is_symlink()):
+            raise ValueError("Choose the existing project folder itself.")
+        project_path = project_path.resolve() if adding else None
+        implied_root = project_path.parent.parent if adding else workspace_from(Path.cwd())
+        root = workspace_path(args.workspace or implied_root or source.parent / WORKSPACE_NAME)
+        if len({spec.id for spec in args.course}) != len(args.course) or ((quick or adding) and len(args.course) != 1):
+            raise ValueError("Choose distinct Canvas courses, with exactly one for Quick Changes or add-course.")
+        if adding and (args.course[0].role not in {"blueprint", "section"} or args.mirror_section
+                       or (args.course[0].role != "blueprint" and (args.from_course or args.source_modality))):
+            raise ValueError("Add a semester Blueprint or section. Use --create-folder to request its local mirror.")
+        title = "" if quick else project_path.name if adding else _part(args.name)
         mirror_sections = frozenset(args.mirror_section)
         if not mirror_sections <= {spec.id for spec in args.course if spec.role == "section"}:
             raise ValueError("Choose a course with the section role for each requested section mirror.")
         revision = _git(source, "rev-parse", "--verify", "refs/heads/main").stdout.strip()
         address, courses = _lookup_courses(args.course)
+        specs = [replace(spec, modality=spec.modality or _named_modality(courses[spec.id].name)) for spec in args.course]
         plan = SetupPlan(root, source, revision, title, getattr(args, "brief", ""), quick, address,
-                         tuple((spec, courses[spec.id]) for spec in args.course), mirror_sections)
-        if args.confirm != plan.confirmation():
+                         tuple((spec, courses[spec.id]) for spec in specs), mirror_sections)
+        if adding:
+            plan = _addition(plan, project_path, args)
+        if args.confirm != plan.confirmation() or any(spec.modality is None for spec in specs):
             _show_preview(plan)
             if args.confirm is not None:
                 raise ValueError("The confirmation does not match this preview. Review the details again.")
             return 0
-        folder, action = _setup(plan)
+        folder, action = (_add_course(plan), "Recorded course in") if adding else _setup(plan)
         print(f"{action} {folder}")
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"Could not set up the course folder. {exc}", file=sys.stderr)

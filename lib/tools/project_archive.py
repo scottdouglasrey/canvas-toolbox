@@ -62,7 +62,7 @@ def _courses(project: Path, status: dict) -> dict[str, Path]:
     courses = {}
     for entry in status["courses"]:
         identifier = str(entry["id"])
-        if entry["role"] == "section" and not any(path.name.endswith(f" ({identifier})")
+        if entry["role"] in {"section", "blueprint"} and not any(path.name.endswith(f" ({identifier})")
                                                  for path in project.iterdir()):
             continue
         folder = _course_folder(project, identifier)

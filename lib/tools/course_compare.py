@@ -11,7 +11,7 @@ import re
 import sys
 
 from _course_comparison import FIELDS, Difference, compare, fetch_course, inventory, numeric_id, timestamp
-from _project_layout import QUICK_CHANGES, course_id, locate_course, read_status
+from _project_layout import QUICK_CHANGES, blueprint_source, course_id, locate_course, read_status
 from project_setup import _CanvasRead
 
 
@@ -61,6 +61,9 @@ def _scope(folder: Path, source: str, blueprint: str) -> None:
     roles = {str(course["id"]): course["role"] for course in tracked["courses"]}
     if roles.get(source) not in {"dev", "master"} or roles.get(blueprint) != "blueprint":
         raise ValueError("Choose a Dev or Master course and a Blueprint recorded in the same project.")
+    entry = next(row for row in tracked["courses"] if str(row["id"]) == blueprint)
+    if str(blueprint_source(tracked, entry)["id"]) != source:
+        raise ValueError("Choose the source recorded for this semester Blueprint in the project README.")
 
 
 def _blueprint(canvas: _CanvasRead, blueprint: str) -> dict:

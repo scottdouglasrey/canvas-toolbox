@@ -14,7 +14,8 @@ import tomllib
 
 from _course_change_log import read_log
 from _project_layout import (
-    course_id, project_status, refresh_overview, replace_status, workspace_lock, workspace_path,
+    blueprint_source, course_id, pilot_blueprint, project_status, refresh_overview, replace_status,
+    workspace_lock, workspace_path,
 )
 from project_setup import _CanvasRead, _environment, _git
 
@@ -24,13 +25,6 @@ NEXT = dict(zip(
     ("development", "pilot-prep", "pilot", "post-pilot", "complete"),
 ))
 CARD = re.compile(r"^\s*-\s+\*\*\[(C-[0-9]+)\].*")
-
-
-def _role(status: dict, role: str) -> dict:
-    matches = [course for course in status["courses"] if course["role"] == role]
-    if len(matches) != 1:
-        raise ValueError(f"The project README must record one {role} course for this step.")
-    return matches[0]
 
 
 def _course_folder(project: Path, identifier: str) -> Path:
@@ -112,9 +106,12 @@ def _prepare(project: Path, status: dict, args, folder: Path) -> tuple[dict, str
     current = status["stage"]
     if NEXT.get(current) != target:
         raise ValueError(f"The current project stage is {current}. Its next step is {NEXT.get(current, 'handled separately')}.")
-    dev_id = str(_role(status, "dev")["id"])
-    if course_id(folder) != dev_id:
-        raise ValueError("Advance the project from its Dev course folder.")
+    dev_id = course_id(folder)
+    if not any(str(course["id"]) == dev_id and course["role"] in {"dev", "master"} for course in status["courses"]):
+        raise ValueError("Advance the project from its Dev or Master course folder.")
+    if current in {"pilot", "post-pilot"} and str(blueprint_source(
+            status, pilot_blueprint(status, status.get("pilot_term")))["id"]) != dev_id:
+        raise ValueError("Advance the project from the Master for its pilot semester.")
     _mirror(folder, dev_id)
     head = _head(folder)
     updated = {**status, "stage": target, "last_updated": date.today().isoformat()}
@@ -127,7 +124,7 @@ def _prepare(project: Path, status: dict, args, folder: Path) -> tuple[dict, str
     if target in {"pilot-prep", "complete"}:
         if target == "complete":
             if not args.master_ready:
-                raise ValueError("Confirm the Dev course is ready to serve as the Master.")
+                raise ValueError("Confirm the Master is ready for future semesters.")
             pending = [card for card, column, _ in cards if column != "done"]
             if pending:
                 raise ValueError(f"Finish these improvement cards before completing the project: {', '.join(pending)}.")
@@ -141,13 +138,16 @@ def _prepare(project: Path, status: dict, args, folder: Path) -> tuple[dict, str
         if _head(folder) != head or _git(folder, "status", "--porcelain").stdout:
             raise ValueError("The Dev course changed during reconciliation. Check the milestone again.")
     if target == "pilot":
-        blueprint_id = str(_role(status, "blueprint")["id"])
-        blueprint = _course_folder(project, blueprint_id)
-        _mirror(blueprint, blueprint_id)
         instructor = (args.pilot_instructor or status.get("pilot_instructor") or "").strip()
         term = (args.pilot_term or status.get("pilot_term") or "").strip()
         if not instructor or not term:
             raise ValueError("Record the pilot instructor and term before starting the pilot.")
+        entry = pilot_blueprint(status, term)
+        if str(blueprint_source(status, entry)["id"]) != dev_id:
+            raise ValueError("Choose the course recorded as the source of the pilot semester Blueprint.")
+        blueprint_id = str(entry["id"])
+        blueprint = _course_folder(project, blueprint_id)
+        _mirror(blueprint, blueprint_id)
         bp = _CanvasRead().get(f"/courses/{blueprint_id}", f"Blueprint {blueprint_id}")
         if not isinstance(bp, dict) or str(bp.get("id")) != blueprint_id or bp.get("blueprint") is not True:
             raise ValueError(f"Canvas did not confirm course {blueprint_id} is a Blueprint.")
@@ -160,7 +160,7 @@ def _prepare(project: Path, status: dict, args, folder: Path) -> tuple[dict, str
             identifier = str(course["id"])
             if identifier not in revisions and any(path.name.endswith(f" ({identifier})") for path in project.iterdir()):
                 _, revisions[identifier] = _install_pin(_course_folder(project, identifier))
-        updated.update(pilot_instructor=instructor, pilot_term=term, toolbox_version=dev_version,
+        updated.update(pilot_instructor=instructor, pilot_term=term, pilot_blueprint_id=blueprint_id, toolbox_version=dev_version,
                        toolbox_revisions=revisions)
     if target == "post-pilot":
         if not args.pilot_ended:

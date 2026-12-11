@@ -19,6 +19,7 @@ QUICK_CHANGES = "Quick Changes"
 ARCHIVE = "_Archive"
 WORKSPACE_NAME = "Canvas Course Repos"
 ROLES = ("dev", "blueprint", "master", "sandbox", "section")
+MODALITIES = ("online", "campus")
 PROJECT_STAGES = {"planning", "development", "pilot-prep", "pilot", "post-pilot", "complete", "archived"}
 QUICK_STAGES = {"open", "done"}
 
@@ -104,9 +105,17 @@ def read_status(folder: Path) -> tuple[dict, str] | None:
                 or not re.fullmatch(r"[1-9][0-9]*", str(course["id"]))
                 or course["role"] not in ROLES or not isinstance(course["name"], str)
                 or (course["term"] is not None and not isinstance(course["term"], str))
+                or ("modality" in course and course["modality"] not in MODALITIES)
                 or str(course["id"]) in ids):
             raise ValueError(f"{folder.name} has an invalid course entry in its README.")
         ids.add(str(course["id"]))
+    for course in status["courses"]:
+        if "source_id" in course and (
+            course["role"] != "blueprint" or not any(
+                str(source["id"]) == str(course["source_id"]) and source["role"] in {"dev", "master"}
+                and source.get("modality") == course.get("modality") for source in status["courses"])
+        ):
+            raise ValueError(f"{folder.name} has an invalid semester Blueprint source in its README.")
     if folder.parent.name == QUICK_CHANGES and len(ids) != 1:
         raise ValueError(f"{folder.name} must describe one Quick Changes course.")
     try:
@@ -157,6 +166,7 @@ def refresh_overview(root: Path) -> Path:
         label = cell(folder.name)
         href = quote((folder / "README.md").relative_to(root).as_posix())
         courses = "<br>".join(cell(f"{c['name']} ({c['id']}, {c['role']})" +
+                                   f" · {c.get('modality', 'modality unconfirmed')}" +
                                    (f" · {c['term']}" if c["term"] else "")) for c in status["courses"])
         lines.append(f"| [{label}]({href}) | {status['stage']} | {courses} | {status['last_updated']} |")
     output = root / "PROJECTS.md"
@@ -192,6 +202,28 @@ def project_status(folder: Path) -> tuple[Path, dict] | None:
     readme, _ = locate_course(folder)
     status, _ = read_status(readme.parent)
     return project, status
+
+
+def blueprint_source(status: dict, blueprint: dict) -> dict:
+    """Resolve a recorded copy relationship, including older single-source projects."""
+    identifier = blueprint.get("source_id")
+    candidates = [row for row in status["courses"] if row["role"] in {"dev", "master"}
+                  and (identifier is None or str(row["id"]) == str(identifier))]
+    if len(candidates) != 1:
+        raise ValueError("Record the source of this semester Blueprint in the project README first.")
+    return candidates[0]
+
+
+def pilot_blueprint(status: dict, term: str) -> dict:
+    candidates = [row for row in status["courses"] if row["role"] == "blueprint"]
+    recorded = status.get("pilot_blueprint_id")
+    if recorded is not None:
+        candidates = [row for row in candidates if str(row["id"]) == str(recorded)]
+    elif len(candidates) > 1:
+        candidates = [row for row in candidates if row["term"] == term]
+    if len(candidates) != 1:
+        raise ValueError("Record one semester Blueprint for the pilot term in the project README.")
+    return candidates[0]
 
 
 def replace_status(project: Path, status: dict) -> None:
