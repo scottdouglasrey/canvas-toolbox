@@ -66,6 +66,11 @@ _Avoid_: Snapshot, export, backup
 Bringing the mirror up to date with what is in Canvas now. The tools' flag for it is `--pull`.
 _Avoid_: Pull (in prose), download, fetch
 
+**Reconcile with Canvas**:
+Compare Canvas and the local course folder with the last refresh. Commit
+Canvas-only changes on their own and ask the user to choose when both copies
+of an item changed.
+
 **Update Canvas**:
 Making a Canvas course match the local course files. The tools' flag for it is `--update`; it was `--push` before 2.13.0, and `--push` still works.
 _Avoid_: Push, content push, sync (alone), upload, deploy

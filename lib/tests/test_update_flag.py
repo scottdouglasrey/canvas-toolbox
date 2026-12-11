@@ -69,7 +69,7 @@ def test_every_writer_uses_the_shared_flag(tool):
     assert not re.search(r"""add_argument\(\s*["']--push["']""", src), \
         f"{tool}.py defines --push itself; use add_update_flag"
     assert "add_update_flag(" in src
-    assert re.search(r"args = \w+\.parse_args\(\)\n    note_old_flag\(\)\n", src), \
+    assert re.search(r"args = \w+\.parse_args\((argv|)\)\n    note_old_flag\(\1\)\n", src), \
         f"{tool}.py must call note_old_flag() right after parse_args()"
 
 

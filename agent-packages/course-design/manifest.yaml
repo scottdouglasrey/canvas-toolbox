@@ -11,6 +11,8 @@ skills:
   path: skills/audit
 - id: course-build
   path: skills/course-build
+- id: reconcile-canvas
+  path: skills/reconcile-canvas
 - id: improve
   path: skills/improve
 - id: scheduled-peer-review

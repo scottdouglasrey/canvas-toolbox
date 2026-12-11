@@ -238,9 +238,10 @@ ID and follow the existing course check.
   Blueprint syncs manually in Canvas.
 - Compare Canvas with the local copy before working and again before every Canvas
   update. Compare again before local work whenever the ChatGPT Canvas plugin was
-  used on the course. Commit after each refresh from Canvas and before each Canvas
-  update. Log each update in `CHANGES.md`. If the same item changed in both places,
-  show both versions and let the user choose.
+  used on the course. Use reconciliation to commit Canvas-only changes on their
+  own and let the user choose whenever the same item changed in both places.
+  Commit local changes before updating Canvas and log each update in `CHANGES.md`.
+  [Reconciliation skill](skills/reconcile-canvas/SKILL.md)
 - During a pilot, follow the project rules. Keep the toolkit version fixed unless
   the user approves a named fix. After an approved update to the Dev course and
   semester Blueprint, compare them. Flag changes that affect past due dates,

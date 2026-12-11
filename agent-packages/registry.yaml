@@ -8,6 +8,7 @@ packages:
   skills:
   - audit
   - course-build
+  - reconcile-canvas
   - improve
   - scheduled-peer-review
   tool_count: 46

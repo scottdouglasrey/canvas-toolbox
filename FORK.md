@@ -28,14 +28,18 @@ change.
 | File | Reason |
 | --- | --- |
 | `AGENTS.md` | Add the marked admin fork rules for toolbox and course-folder work and route token renewal requests to the renewal skill. |
-| `knowledge/glossary.md` | Define the admin fork in the shared toolkit vocabulary. |
+| `knowledge/glossary.md` | Define the admin fork and reconciliation in the shared toolkit vocabulary. |
+| `skills/course-build/SKILL.md` and its generated copies | Direct ongoing course edits to the reconciliation workflow. |
+| `agent-packages/course-design/manifest.yaml`, `agent-packages/registry.yaml`, `agent-packages/CATALOG.md` | Include the reconciliation skill in the course design package and regenerate its catalog. |
 | `lib/tools/cb_enter_token.py` | Require owner-only permissions before the editor fallback opens the token file and remind users to set an expiration date. |
 | `lib/tools/cb_init.py` | Add flat installation into a specified course folder using the local checkout. |
 | `lib/tools/cb_flatten.py` | Clone and update the local fork's `main`, ignore course settings and Canvas metadata, and create a course-ID-only settings stub. |
 | `lib/tools/cb_update.py` | Route flat updates through the local-source installer and honor the optional Canvas token check setting. |
+| `lib/tools/canvas_sync.py` | Compare against an isolated Canvas refresh and run reconciliation before updating course content. |
 | `lib/tools/canvas_course_guard.py` | Refuse course-content writes to confirmed Blueprint children even with `--allow-enrolled`. One-student interventions and incomplete course checks follow upstream behavior. |
 | `lib/tests/test_accommodation_guard.py` | Verify that an allowed one-student intervention names the Blueprint child course in its advisory. |
 | `lib/tests/test_cb_flatten.py` | Verify local installation, local updates and refusal of network sources. |
 | `lib/tests/test_canvas_course_guard.py` | Cover the fork's refusal of course-content writes to confirmed Blueprint children and upstream's handling of incomplete Blueprint checks. |
+| `lib/tests/test_canvas_retry.py`, `lib/tests/test_update_flag.py`, `lib/tests/test_tools_declare_write_flags_585.py`, `lib/tests/data/canvas_writer_other_flags_585.txt` | Keep the existing retry and write-gate checks in step with reconciliation's command-line options and Markdown tracking. |
 | `lib/tests/test_cb_enter_token.py` | Verify that the editor fallback stops when the token file cannot be made owner-only. |
 | `pyproject.toml`, `uv.lock`, `plugin.json` | Record the local release version. |

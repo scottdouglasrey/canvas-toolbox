@@ -15,6 +15,7 @@ Usage:
     uv run python canvas_sync.py --update             # update Canvas with all local changes
     uv run python canvas_sync.py --update "sprint-1"  # update one module only
     uv run python canvas_sync.py --status             # show local changes not yet pushed
+    uv run python canvas_sync.py --reconcile          # compare the local and Canvas copies
     uv run python canvas_sync.py --init               # same as --pull (full course pull)
 
     Add --quiet to any command to suppress per-file output lines.
@@ -44,12 +45,15 @@ Items NOT pulled (Canvas-generated, not instructor-authored):
 """
 
 import argparse
+from contextlib import chdir, redirect_stdout
+from io import StringIO
 from _write_flag import add_write_flag  # #585: flags that change Canvas
 import hashlib
 import json
 import os
 import re
 import sys
+from tempfile import TemporaryDirectory
 import time
 from pathlib import Path
 from typing import Optional
@@ -145,16 +149,33 @@ def _headers() -> dict:
 
 
 _LAST_GET_ERROR = ""  # Canvas's text for the last refused GET (#646)
+_LAST_GET_STATUS: int | None = None
+_RECONCILING = False  # stricter reads while building a disposable course mirror
+
+
+def _next_canvas_page(response) -> str | None:
+    for part in response.headers.get("Link", "").split(","):
+        if 'rel="next"' in part:
+            return part.split(";")[0].strip().strip("<>")
+    return None
 
 
 def _get(endpoint: str, params: Optional[dict] = None) -> list | dict:
     """GET with automatic pagination."""
+    global _LAST_GET_ERROR, _LAST_GET_STATUS
+    _LAST_GET_STATUS = None
     url = f"{CANVAS_BASE_URL}/api/v1{endpoint}"
     results = []
     while url:
         resp = _http("GET", url, headers=_headers(), params=params, timeout=20)
         if resp.status_code >= 400:
-            global _LAST_GET_ERROR
+            _LAST_GET_STATUS = resp.status_code
+            if _RECONCILING:
+                # A course can have no front page or late policy. Other read
+                # failures cannot be taken as evidence that content was removed.
+                if resp.status_code == 404 and endpoint.endswith(("/front_page", "/late_policy")):
+                    return []
+                raise ValueError(f"Canvas returned HTTP {resp.status_code} while reading the course.")
             _LAST_GET_ERROR = resp.text[:200]  # #646: "does not exist" → the rebind hint
             print(f"  ERROR {resp.status_code}: {resp.text[:200]}")
             return []
@@ -164,11 +185,7 @@ def _get(endpoint: str, params: Optional[dict] = None) -> list | dict:
         else:
             return data  # single object
         # Follow Canvas pagination
-        url = None
-        link = resp.headers.get("Link", "")
-        for part in link.split(","):
-            if 'rel="next"' in part:
-                url = part.split(";")[0].strip().strip("<>")
+        url = _next_canvas_page(resp)
         params = None  # params already in URL after first page
     return results
 
@@ -214,7 +231,10 @@ def _load_index() -> dict:
 
 def _save_index(index: dict) -> None:
     INDEX_PATH.parent.mkdir(parents=True, exist_ok=True)
-    INDEX_PATH.write_text(json.dumps(index, indent=2, default=str))
+    with TemporaryDirectory(dir=INDEX_PATH.parent) as temp:
+        new_index = Path(temp) / "index.json"
+        new_index.write_text(json.dumps(index, indent=2, default=str), encoding="utf-8")
+        new_index.replace(INDEX_PATH)
 
 
 def _file_hash(path: Path) -> str:
@@ -255,6 +275,14 @@ def _canvas_text(kind: str, meta: dict) -> Optional[str]:
         course = _get(f"/courses/{cid}?include[]=syllabus_body")
         ok = isinstance(course, dict) and not course.get("errors")
         return (course.get("syllabus_body") or "") if ok else None
+    if kind == "course_settings":
+        course = _get(f"/courses/{cid}")
+        if not isinstance(course, dict) or course.get("errors"):
+            return None
+        policy = _get(f"/courses/{cid}/late_policy")
+        if _LAST_GET_STATUS and _LAST_GET_STATUS != 404:
+            return None
+        return _item_text(kind, _course_metadata(course, policy))
     if kind == "newquiz_sidecar":
         sidecar = _pull_new_quiz_sidecar(cid, meta.get("canvas_id"))
         return _item_text(kind, sidecar) if sidecar else None
@@ -302,11 +330,26 @@ _NOT_SENT = {
 }
 
 
-def _ok_to_send(label: str, kind: str, meta: dict, overwrite: list, used: set) -> str:
+def _ok_to_send(label: str, kind: str, meta: dict, overwrite: list, used: set,
+                reviewed: dict | None = None) -> str:
     """Check one item before it's sent, and print why not. Returns "same" or
     "unchecked" (send it), or the reason it isn't sent."""
     for o in overwrite:
         if Path(o).as_posix() == Path(label).as_posix():
+            if reviewed is not None:
+                expected = reviewed.get(label)
+                if not expected:
+                    continue
+                for resource, version in _version_checks(kind, meta):
+                    status = _canvas_check(resource, {**meta, **expected}, version)
+                    if status != "same":
+                        print("    Not tried: Canvas no longer matches the reviewed copy. Reconcile again.")
+                        return "changed" if status == "unchecked" else status
+                for path, version in expected["local"].items():
+                    file = Path(path)
+                    if (_file_hash(file) if file.is_file() else None) != version:
+                        print("    Not tried: the local file no longer matches the reviewed copy.")
+                        return "changed"
             used.add(o)
             print("    Sending anyway, replacing Canvas's version, as asked (--overwrite).")
             return "same"
@@ -327,7 +370,7 @@ def _ok_to_send(label: str, kind: str, meta: dict, overwrite: list, used: set) -
     return result
 
 
-def _record_canvas_version(kind: str, entry: dict) -> dict:
+def _record_canvas_version(kind: str, entry: dict, *, built_markdown: bool = False) -> dict:
     """After a send Canvas answered, record what Canvas holds now (read back).
     Returns the versions recorded before, for _share_canvas_version."""
     before = {recorded: entry.get(recorded) for _, recorded in _version_checks(kind, entry)}
@@ -340,6 +383,10 @@ def _record_canvas_version(kind: str, entry: dict) -> dict:
             entry.pop(recorded, None)  # unknown: the next update sends it unchecked
         else:
             entry[recorded] = _text_hash(text)
+            if built_markdown and k == "Page":
+                markdown = _html_to_md(text, title=entry.get("title", ""),
+                                       canvas_id=entry.get("canvas_id"), page_url=entry.get("page_url"))
+                entry["markdown_canvas_hash"] = _text_hash(markdown)
     return before
 
 
@@ -377,9 +424,9 @@ def _share_canvas_version(index: dict, kind: str, entry: dict, before: dict) -> 
 
 
 def _left_alone(label: str, kind: str, meta: dict, overwrite: list, used: set,
-                run: dict) -> bool:
+                run: dict, reviewed: dict | None = None) -> bool:
     """For the home page and syllabus: True (and noted) when the item isn't sent."""
-    status = _ok_to_send(label, kind, meta, overwrite, used)
+    status = _ok_to_send(label, kind, meta, overwrite, used, reviewed)
     if status in ("same", "unchecked"):
         if status == "unchecked":
             run["unchecked"].append(label)
@@ -654,9 +701,25 @@ def _get_new_quiz(path: str) -> any:
         if resp.status_code == 404:
             return None
         if resp.status_code >= 400:
+            if _RECONCILING:
+                raise ValueError(f"Canvas returned HTTP {resp.status_code} while reading a New Quiz.")
             return {"error": resp.text[:200], "status_code": resp.status_code}
-        return resp.json()
+        data = resp.json()
+        if _RECONCILING and isinstance(data, list):
+            next_url = _next_canvas_page(resp)
+            while next_url:
+                resp = _http("GET", next_url, headers=_headers(), timeout=20)
+                if resp.status_code >= 400:
+                    raise ValueError(f"Canvas returned HTTP {resp.status_code} while reading a New Quiz.")
+                page = resp.json()
+                if not isinstance(page, list):
+                    raise ValueError("Canvas returned an unreadable page of New Quiz items.")
+                data.extend(page)
+                next_url = _next_canvas_page(resp)
+        return data
     except Exception as e:
+        if _RECONCILING:
+            raise
         return {"error": str(e)}
 
 
@@ -666,6 +729,8 @@ def _pull_new_quiz_sidecar(course_id: str, quiz_id: int) -> Optional[dict]:
     if not settings or isinstance(settings, dict) and settings.get("error"):
         return None
     items = _get_new_quiz(f"/courses/{course_id}/quizzes/{quiz_id}/items?per_page=100")
+    if _RECONCILING and not isinstance(items, list):
+        raise ValueError("Canvas could not confirm the New Quiz items.")
     return {
         "quiz_engine": "new_quiz",
         "settings": settings,
@@ -909,6 +974,44 @@ def _check_env():
         sys.exit(1)
 
 
+def reconciliation_snapshot() -> tuple[dict, dict[str, bytes]]:
+    """Reuse the regular pull in an empty temporary folder, with no partial reads."""
+    global _RECONCILING
+    with TemporaryDirectory() as mirror, chdir(mirror), redirect_stdout(StringIO()):
+        _RECONCILING = True
+        try:
+            cmd_init()
+            index = _load_index()
+            files = {path: Path(path).read_bytes() for path in index["mirror_hashes"]}
+            return index, files
+        finally:
+            _RECONCILING = False
+
+
+def _course_metadata(course: dict, late_policy_resp: dict | list) -> dict:
+    late_policy = (late_policy_resp.get("late_policy") or {}) if isinstance(late_policy_resp, dict) else {}
+    return {
+        "canvas_id": course.get("id"),
+        "name": course.get("name"),
+        "course_code": course.get("course_code"),
+        "workflow_state": course.get("workflow_state"),
+        "grading_standard_id": course.get("grading_standard_id"),
+        "start_at": course.get("start_at"),
+        "end_at": course.get("end_at"),
+        "restrict_enrollments_to_course_dates":
+            course.get("restrict_enrollments_to_course_dates", False),
+        "late_policy": {
+            "late_submission_deduction_enabled": late_policy.get("late_submission_deduction_enabled", False),
+            "late_submission_deduction": late_policy.get("late_submission_deduction", 0.0),
+            "late_submission_interval": late_policy.get("late_submission_interval", "day"),
+            "late_submission_minimum_percent_enabled": late_policy.get("late_submission_minimum_percent_enabled", False),
+            "late_submission_minimum_percent": late_policy.get("late_submission_minimum_percent", 0.0),
+            "missing_submission_deduction_enabled": late_policy.get("missing_submission_deduction_enabled", False),
+            "missing_submission_deduction": late_policy.get("missing_submission_deduction", 0.0),
+        },
+    }
+
+
 def cmd_init():
     """Pull the full course down into course/ folder."""
     _check_env()
@@ -932,19 +1035,20 @@ def cmd_init():
         print(f"WARNING: {len(_unsaved)} local file(s) have unpushed changes that will be overwritten:")
         for fp in _unsaved:
             print(f"  M  {fp}")
-        print("\n  If YOUR local edits should win → abort and run --update first, then --pull.")
+        print("\n  To review your local edits alongside Canvas's, stop and run --reconcile.")
         print("  If CANVAS edits should win (you made changes in Canvas UI) → continue.")
         try:
             confirm = input("\nContinue pull and overwrite local changes? [y/N]: ").strip().lower()
         except (EOFError, KeyboardInterrupt):
             confirm = "n"
         if confirm != "y":
-            print("Pull aborted. Run --update first, then re-run --pull.")
+            print("Refresh stopped. Run --reconcile to compare the versions.")
             return
 
     print(f"Initializing course {course_id} from {CANVAS_BASE_URL}...\n")
 
     index = _load_index()
+    index.pop("reconciliation_needs_refresh", None)
     # Snapshot existing hashes before overwriting — used to detect Canvas-side changes
     prior_hashes = {fp: meta.get("hash") for fp, meta in index.get("files", {}).items()}
     # Include homepage and syllabus in prior snapshot
@@ -967,40 +1071,21 @@ def cmd_init():
 
     # Course metadata + Syllabus
     course = _get(f"/courses/{course_id}?include[]=syllabus_body")
+    if _RECONCILING and (not isinstance(course, dict) or str(course.get("id")) != str(course_id)):
+        raise ValueError("Canvas did not confirm the course requested for reconciliation.")
     COURSE_DIR.mkdir(exist_ok=True)
     COURSE_SRC_DIR.mkdir(exist_ok=True)
     Path("course_ref").mkdir(exist_ok=True)
 
     # Late policy
     late_policy_resp = _get(f"/courses/{course_id}/late_policy")
-    late_policy = late_policy_resp.get("late_policy", {}) if late_policy_resp else {}
-
-    course_meta = {
-        "canvas_id": course.get("id"),
-        "name": course.get("name"),
-        "course_code": course.get("course_code"),
-        "workflow_state": course.get("workflow_state"),
-        "grading_standard_id": course.get("grading_standard_id"),
-        "start_at": course.get("start_at"),
-        "end_at": course.get("end_at"),
-        # Without this, course dates do not govern anything — the term
-        # dates win — so a date push can "succeed" and change nothing.
-        "restrict_enrollments_to_course_dates":
-            course.get("restrict_enrollments_to_course_dates", False),
-        "late_policy": {
-            "late_submission_deduction_enabled": late_policy.get("late_submission_deduction_enabled", False),
-            "late_submission_deduction": late_policy.get("late_submission_deduction", 0.0),
-            "late_submission_interval": late_policy.get("late_submission_interval", "day"),
-            "late_submission_minimum_percent_enabled": late_policy.get("late_submission_minimum_percent_enabled", False),
-            "late_submission_minimum_percent": late_policy.get("late_submission_minimum_percent", 0.0),
-            "missing_submission_deduction_enabled": late_policy.get("missing_submission_deduction_enabled", False),
-            "missing_submission_deduction": late_policy.get("missing_submission_deduction", 0.0),
-        },
-    }
+    course_meta = _course_metadata(course, late_policy_resp)
     course_path = COURSE_DIR / "_course.json"
-    course_path.write_text(json.dumps(course_meta, indent=2))
+    course_text = _item_text("course_settings", course_meta)
+    course_path.write_text(course_text, encoding="utf-8")
     index["course"] = course_meta  # summary in index for agent lookup
     index["course_hash"] = _course_pushable_hash(course_path)  # late_policy + dates (#182)
+    index["course_canvas_hash"] = _text_hash(course_text)
     print(f"Course: {course.get('name')}")
 
     # Homepage (Canvas front_page — not a module item)
@@ -1056,17 +1141,23 @@ def cmd_init():
                     "display_name": o.get("display_name") or "",
                 })
     if outcomes:
-        (COURSE_DIR / "_outcomes.json").write_text(json.dumps(outcomes, indent=2), encoding="utf-8")
+        outcomes_path = COURSE_DIR / "_outcomes.json"
+        outcomes_path.write_text(json.dumps(outcomes, indent=2), encoding="utf-8")
+        meta_paths.add(str(outcomes_path))
         _vprint(f"  [outcomes] _outcomes.json ({len(outcomes)} outcomes)")
 
     # Modules
     modules = _get(f"/courses/{course_id}/modules", params={"per_page": 50, "include[]": "items"})
+    if _RECONCILING and not isinstance(modules, list):
+        raise ValueError("Canvas returned an unreadable module list.")
     print(f"Pulling {len(modules)} modules...")
 
     for mod in modules:
         mod_title = mod.get("name", f"module-{mod['id']}")
         mod_slug = _slug(mod_title)
         mod_dir = COURSE_DIR / mod_slug
+        if _RECONCILING and (not mod_slug or mod_dir.exists()):
+            raise ValueError("Two Canvas modules would use the same local folder, or a module has no usable title.")
         mod_dir.mkdir(exist_ok=True)
 
         _vprint(f"  [{'+' if mod.get('published') else ' '}] {mod_title}")
@@ -1082,7 +1173,12 @@ def cmd_init():
         }
 
         items_meta = []
-        for item in mod.get("items", []):
+        items = mod.get("items")
+        if _RECONCILING and (not isinstance(items, list) or len(items) < (mod.get("items_count") or 0)):
+            items = _get(f"/courses/{course_id}/modules/{mod['id']}/items", params={"per_page": 100})
+            if not isinstance(items, list) or len(items) < (mod.get("items_count") or 0):
+                raise ValueError("Canvas did not return all items for a module.")
+        for item in items or []:
             item_type = item.get("type", "")
             item_title = item.get("title", "unknown")
             item_canvas_id = item.get("id")  # module item id
@@ -1137,6 +1233,7 @@ def cmd_init():
                         "canvas_hash": _text_hash(_item_text("Page", body)),  # #646
                         "published": published,
                         "markdown_path": str(md_path),
+                        "markdown_canvas_hash": _text_hash(md_path.read_text(encoding="utf-8")),
                     }
                     _vprint(f"      [page] {filename}")
 
@@ -1144,7 +1241,7 @@ def cmd_init():
                 filename = f"{item_slug}.json"
                 filepath = mod_dir / filename
                 data = _pull_assignment(course_id, content_id)
-                if data:
+                if data and (not _RECONCILING or str(data.get("canvas_id")) == str(content_id)):
                     filepath.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
                     for fid in _extract_file_refs(data.get("description") or ""):
                         referenced_by.setdefault(fid, []).append(str(filepath))
@@ -1203,7 +1300,7 @@ def cmd_init():
                 filename = f"{item_slug}.json"
                 filepath = mod_dir / filename
                 data = _pull_discussion(course_id, content_id)
-                if data:
+                if data and (not _RECONCILING or str(data.get("canvas_id")) == str(content_id)):
                     filepath.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
                     for fid in _extract_file_refs(data.get("message") or ""):
                         referenced_by.setdefault(fid, []).append(str(filepath))
@@ -1241,7 +1338,7 @@ def cmd_init():
                 filename = f"{item_slug}.json"
                 filepath = mod_dir / filename
                 data = _pull_quiz(course_id, content_id)
-                if data:
+                if data and (not _RECONCILING or str(data.get("canvas_id")) == str(content_id)):
                     filepath.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
                     for fid in _extract_file_refs(data.get("description") or ""):
                         referenced_by.setdefault(fid, []).append(str(filepath))
@@ -1291,6 +1388,8 @@ def cmd_init():
                 item_record["filename"] = filename
                 _vprint(f"      [meta] {filename}")
 
+            if _RECONCILING and filepath is not None and not item_record["filename"]:
+                raise ValueError("Canvas returned a module item without readable content.")
             items_meta.append(item_record)
 
             # Add to structured module index for agent lookup
@@ -1305,6 +1404,11 @@ def cmd_init():
                 **_item_dates,
             })
 
+        if _RECONCILING:
+            names = [i["filename"].casefold() for i in items_meta if i["filename"]]
+            if len(names) != len(set(names)) or "_module.json" in names:
+                raise ValueError("Two Canvas items would use the same local filename.")
+
         # Write _module.json
         module_json = {
             "canvas_id": mod.get("id"),
@@ -1314,6 +1418,7 @@ def cmd_init():
             "items": items_meta,
         }
         (mod_dir / "_module.json").write_text(json.dumps(module_json, indent=2), encoding="utf-8")
+        meta_paths.add(str(mod_dir / "_module.json"))
         index["modules"].append(mod_index_entry)
 
     # Remove local files that no longer exist in Canvas (renames, deletes)
@@ -1489,9 +1594,6 @@ def cmd_init():
     if referenced_by:
         print(f"  {len(referenced_by)} file reference(s) discovered across content")
 
-    _save_index(index)
-    total = len(index["files"])
-
     # -----------------------------------------------------------------------
     # Stale index entry pruning — remove index entries whose files don't exist
     # (happens when Canvas items are renamed and get new slugs/filenames)
@@ -1513,6 +1615,12 @@ def cmd_init():
         tracked_paths.add(index["syllabus"]["filepath"])
     tracked_paths.add(str(COURSE_DIR / "_course.json"))
     deleted = _cleanup_stale_files(COURSE_DIR, tracked_paths, meta_paths)
+    companions = {entry[key] for entry in index["files"].values()
+                  for key in ("markdown_path", "settings_path") if entry.get(key)}
+    index["mirror_hashes"] = {p: _file_hash(Path(p))
+                              for p in sorted(tracked_paths | meta_paths | companions) if Path(p).is_file()}
+    _save_index(index)
+    total = len(index["files"])
 
     # -----------------------------------------------------------------------
     # Auto-log: record what changed vs prior index (undocumented Canvas edits)
@@ -1733,7 +1841,9 @@ def cmd_rebind(new_course_id: str, apply: bool = False) -> int:
     if not plan["matched"]:
         print("\nNothing matched — refusing to rewrite the index.")
         return 2
-    _save_index(apply_rebind(index, plan, new_course_id))
+    rebound = apply_rebind(index, plan, new_course_id)
+    rebound["reconciliation_needs_refresh"] = True
+    _save_index(rebound)
     _rewrite_frontmatter_ids(index, plan)
     _rewrite_quiz_assignment_ids(index, plan, target)
     print(f"\n✓ rebound {len(plan['matched'])} item(s) to course {new_course_id}.")
@@ -2401,7 +2511,8 @@ def _push_discussion(filepath: Path, meta: dict) -> bool:
     return True
 
 
-def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None):
+def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None,
+             reviewed: dict | None = None):
     """Update Canvas with changed local files. Optionally filter to a module folder.
 
     Each item is checked first: one changed in Canvas since the last refresh is left
@@ -2430,7 +2541,7 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None):
             if current_hash != homepage_meta.get("hash"):
                 print(f"  [Homepage] {homepage_path}")
             if current_hash != homepage_meta.get("hash") and not _left_alone(
-                    str(homepage_path), "homepage", homepage_meta, overwrite, used, run):
+                    str(homepage_path), "homepage", homepage_meta, overwrite, used, run, reviewed):
                 body = homepage_path.read_text(encoding="utf-8")
                 page_url = homepage_meta.get("page_url", "front-page")
                 try:
@@ -2460,7 +2571,9 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None):
     if course_path.exists() and (not target or "_course" in target or "course" == target):
         course_hash = _course_pushable_hash(course_path)  # what push round-trips (#182)
         stored_hash = index.get("course_hash")
-        if course_hash != stored_hash:
+        version = {"canvas_hash": index.get("course_canvas_hash")}
+        if course_hash != stored_hash and ("course_canvas_hash" not in index or not _left_alone(
+                str(course_path), "course_settings", version, overwrite, used, run, reviewed)):
             print(f"  [Course] {course_path}")
             data = json.loads(course_path.read_text(encoding="utf-8"))
             ok = True
@@ -2493,6 +2606,10 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None):
                 # after a partial push is what made a discarded edit look clean (#182).
                 index["course_hash"] = course_hash
                 index["course"] = data
+                index.setdefault("mirror_hashes", {})[str(course_path)] = _file_hash(course_path)
+                if "course_canvas_hash" in index:
+                    _record_canvas_version("course_settings", version)
+                    index["course_canvas_hash"] = version.get("canvas_hash")
                 pushed_course_level.append("Course")
             else:
                 print("    (course_hash NOT advanced — --status will keep showing "
@@ -2508,7 +2625,7 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None):
             if current_hash != syllabus_meta.get("hash"):
                 print(f"  [Syllabus] {syllabus_path}")
             if current_hash != syllabus_meta.get("hash") and not _left_alone(
-                    str(syllabus_path), "syllabus", syllabus_meta, overwrite, used, run):
+                    str(syllabus_path), "syllabus", syllabus_meta, overwrite, used, run, reviewed):
                 body = syllabus_path.read_text(encoding="utf-8")
                 url = f"{CANVAS_BASE_URL}/api/v1/courses/{CANVAS_COURSE_ID}"
                 try:
@@ -2588,7 +2705,7 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None):
         unsure_before = len(_UNSURE)
         no_answer = False
         if item_type in _VERSION_CHECKED:
-            status = _ok_to_send(filepath_str, item_type, meta, overwrite, used)
+            status = _ok_to_send(filepath_str, item_type, meta, overwrite, used, reviewed)
             if status == "unchecked":
                 run["unchecked"].append(filepath_str)
             elif status != "same":
@@ -2632,7 +2749,15 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None):
                 sidecar = Path(meta["settings_path"])
                 if sidecar.exists():
                     index["files"][filepath_str]["sidecar_hash"] = _file_hash(sidecar)
-            before = _record_canvas_version(item_type, index["files"][filepath_str])
+            built_markdown = False
+            if item_type == "Page" and meta.get("markdown_path"):
+                source = Path(meta["markdown_path"])
+                built_markdown = (source.is_file() and path.read_text(encoding="utf-8") ==
+                                  _md_to_html(source.read_text(encoding="utf-8")))
+                if built_markdown:
+                    index.setdefault("mirror_hashes", {})[str(source)] = _file_hash(source)
+            before = _record_canvas_version(item_type, index["files"][filepath_str],
+                                            built_markdown=built_markdown)
             _share_canvas_version(index, item_type, index["files"][filepath_str], before)
             print(f"    OK")
             pushed += 1
@@ -3096,7 +3221,7 @@ def cmd_pull_file(pattern: str) -> None:
 # CLI
 # ---------------------------------------------------------------------------
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> int | None:
     parser = argparse.ArgumentParser(
         description="canvas_sync — local mirror of a Canvas course",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -3108,6 +3233,7 @@ Commands:
   --update <module>   Update Canvas with changed files in one module only
   --build             Convert course_src/*.md → course/*.html (run before --update after editing markdown)
   --status            Show local changes not yet in Canvas
+  --reconcile         Compare Canvas and the course folder against the last refresh
   --init              Alias for --pull (full course pull)
 
 Markdown authoring workflow:
@@ -3138,6 +3264,11 @@ Change log:  .canvas/push_log.md  (appended on every --update and --pull <path>)
                         version=f"canvas-toolbox {__version__}")
     parser.add_argument("--init", action="store_true", help="Pull full course into course/ (same as --pull with no path)")
     parser.add_argument("--status", action="store_true", help="Show changed files")
+    parser.add_argument("--reconcile", action="store_true", help="Compare the course folder and Canvas")
+    parser.add_argument("--refresh-local", action="store_true",
+                        help="With --reconcile: refresh Canvas-only changes and commit them locally")
+    parser.add_argument("--accept-canvas", action="append", default=[], metavar="FILE",
+                        help="With --reconcile --refresh-local: take Canvas's copy of this exact conflict")
     add_update_flag(parser, nargs="?", const="", metavar="MODULE", help="Update Canvas with changed files")
     parser.add_argument("--overwrite", action="append", default=[], metavar="FILE",
                         help="With --update: send this file even though it was changed in Canvas "
@@ -3179,14 +3310,31 @@ Change log:  .canvas/push_log.md  (appended on every --update and --pull <path>)
     parser.add_argument("--max-total-size", metavar="SIZE",
                         help="Abort --pull-files if total scanned size exceeds this")
     parser.add_argument("--allow-enrolled", action="store_true",
-                        help="bypass the startup safety guard (allow writes to a "
-                             "course flagged as enrolled or a Blueprint child)")
+                        help="allow a course-content update on an enrolled course if specifically authorized")
 
-    args = parser.parse_args()
-    note_old_flag()
+    args = parser.parse_args(argv)
+    note_old_flag(argv)
 
     if args.quiet:
         globals()["QUIET"] = True
+
+    if (args.refresh_local and not args.reconcile) or (args.accept_canvas and not args.refresh_local):
+        parser.error("Use --refresh-local with --reconcile and --accept-canvas with both flags.")
+    if args.reconcile:
+        if any((args.update is not None, args.pull is not None, args.init, args.status,
+                args.build, args.rebind, args.migrate_from, args.upload, args.set_todo_dates,
+                args.pull_files, args.find_file, args.pull_file)):
+            parser.error("Run --reconcile separately from other course actions.")
+        from _canvas_reconcile import course_lock, reconcile
+
+        _check_env()
+        try:
+            with course_lock():
+                return 0 if reconcile(sys.modules[__name__], refresh=args.refresh_local,
+                                      accept=args.accept_canvas) else 2
+        except (OSError, ValueError) as exc:
+            print(f"Could not reconcile this course. {exc}", file=sys.stderr)
+            return 2
 
     # Migration paths target a DIFFERENT course than CANVAS_COURSE_ID, so the guard
     # (#27) has to check the TARGET — guarding the env var would verify the course we
@@ -3205,21 +3353,42 @@ Change log:  .canvas/push_log.md  (appended on every --update and --pull <path>)
                  else cmd_rebind(args.rebind, apply=args.apply))
 
     # Startup safety guard (#27) — never block --build (local-only, no Canvas call).
-    if not args.build:
-        _write_mode = bool(args.update is not None) or bool(args.upload) or bool(args.set_todo_dates)
+    _write_mode = args.update is not None or bool(args.upload or args.set_todo_dates)
+    if _write_mode or not args.build:
         _course_guard(CANVAS_BASE_URL, _headers(), CANVAS_COURSE_ID,
                       "write" if _write_mode else "read",
                       allow_override=args.allow_enrolled,
                       label="CANVAS_COURSE_ID")
 
-    if args.init or args.pull == "":
-        cmd_init()
+    if args.init or args.pull == "" or (args.pull and not args.status and args.update is None):
+        from _canvas_reconcile import course_lock
+
+        try:
+            with course_lock():
+                if args.init or args.pull == "":
+                    cmd_init()
+                else:
+                    cmd_pull(args.pull)
+        except (OSError, ValueError) as exc:
+            print(f"Could not refresh the course from Canvas. {exc}", file=sys.stderr)
+            return 2
     elif args.status:
         cmd_status()
     elif args.update is not None:
-        cmd_push(args.update if args.update else None, overwrite=args.overwrite)
-    elif args.pull:
-        cmd_pull(args.pull)
+        from _canvas_reconcile import course_lock, reconcile
+
+        _check_env()
+        target = args.update or None
+        reviewed = {}
+        try:
+            with course_lock():
+                if not reconcile(sys.modules[__name__], refresh=True, updating=True,
+                                 overwrite=args.overwrite, target=target, reviewed=reviewed):
+                    return 2
+                cmd_push(target, overwrite=args.overwrite, reviewed=reviewed)
+        except (OSError, ValueError) as exc:
+            print(f"Could not update Canvas for this course. {exc}", file=sys.stderr)
+            return 2
     elif args.build:
         cmd_build()
     elif args.upload:
@@ -3237,3 +3406,7 @@ Change log:  .canvas/push_log.md  (appended on every --update and --pull <path>)
         cmd_pull_file(args.pull_file)
     else:
         parser.print_help()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
