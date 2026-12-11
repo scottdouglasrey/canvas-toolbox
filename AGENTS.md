@@ -230,6 +230,10 @@ ID and follow the existing course check.
 - Use the Quick Changes skill for a small course-content request. Use the change
   reports skill to summarize recorded work for faculty and course leads.
   [Quick Changes skill](skills/quick-changes/SKILL.md) · [Change reports skill](skills/change-reports/SKILL.md)
+- For read-only course comparison, choose the Dev or Master and Blueprint IDs
+  from one project's README, or list the Blueprint's attached course sections
+  and get the user's choices before reading their content. Keep the report
+  in the open course scope. [Course comparison skill](skills/course-comparison/SKILL.md)
 - Keep the Canvas token only in `~/.canvas/config` and course settings in `.env`.
   Never read or display the token file, put a token in chat or logs, or open the token
   file in an editor with AI access. A toolkit tool may use the token in-process.

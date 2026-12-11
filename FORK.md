@@ -34,6 +34,13 @@ course changes by date, from a milestone, or from a prior report's cutoff.
 Reports run locally and distinguish confirmed Canvas updates from older or
 unsuccessful attempts.
 
+The [course comparison skill](skills/course-comparison/SKILL.md) reports
+Canvas versus the local mirror, project Dev or Master versus Blueprint, and
+Blueprint versus selected attached course sections. It matches project courses
+by item title and type. For attached sections it uses Canvas's copy links and
+latest completed import history to distinguish reported skips from possible
+section edits.
+
 To bring in upstream changes, fetch `upstream`, review `CHANGELOG.md` since the
 version above, and merge on a local feature branch. Record the new upstream
 version here, run the test suite, then merge to local `main` after it passes.
@@ -46,10 +53,10 @@ change.
 
 | File | Reason |
 | --- | --- |
-| `AGENTS.md` | Add the marked admin fork rules and route token renewal, reconciliation, project setup, Quick Changes, and change reports to their skills. |
+| `AGENTS.md` | Add the marked admin fork rules and route token renewal, reconciliation, project setup, Quick Changes, change reports, and course comparison to their skills. |
 | `knowledge/glossary.md` | Define the admin fork's reconciliation and project vocabulary. |
 | `skills/course-build/SKILL.md` and its generated copies | Direct ongoing course edits to the reconciliation workflow. |
-| `agent-packages/course-design/manifest.yaml`, `agent-packages/registry.yaml`, `agent-packages/CATALOG.md` | Include the reconciliation, project setup, Quick Changes, and change report capabilities in the course design package. |
+| `agent-packages/course-design/manifest.yaml`, `agent-packages/registry.yaml`, `agent-packages/CATALOG.md` | Include reconciliation, project setup, Quick Changes, change reports, and course comparison in the course design package. |
 | `lib/tools/cb_enter_token.py` | Require owner-only permissions before the editor fallback opens the token file and remind users to set an expiration date. |
 | `lib/tools/cb_init.py` | Add flat installation into a specified course folder using the local checkout. |
 | `lib/tools/cb_flatten.py` | Clone and update the local fork's `main`, ignore course settings and Canvas metadata, and create a course-ID-only settings stub. |

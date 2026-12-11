@@ -34,6 +34,11 @@ Canvas course and status `open` or `done`.
 A plain-language summary of recorded course changes for a period. It uses the
 course's local history, change notes, and Canvas update log.
 
+**Course comparison**
+A read-only report of current differences between a course mirror and Canvas,
+between a Dev or Master course and its Blueprint, or between the Blueprint and
+selected attached Course Sections.
+
 ### People
 
 **User**:

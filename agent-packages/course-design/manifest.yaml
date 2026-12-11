@@ -19,6 +19,8 @@ skills:
   path: skills/quick-changes
 - id: change-reports
   path: skills/change-reports
+- id: course-comparison
+  path: skills/course-comparison
 - id: improve
   path: skills/improve
 - id: scheduled-peer-review
@@ -151,6 +153,11 @@ tools:
   approval: none
 - id: course-change-report
   command: lib/tools/course_change_report.py
+  effect: read
+  data_class: course_content
+  approval: none
+- id: course-compare
+  command: lib/tools/course_compare.py
   effect: read
   data_class: course_content
   approval: none

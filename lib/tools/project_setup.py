@@ -15,7 +15,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import tomllib
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import requests
 
@@ -145,17 +145,41 @@ class _CanvasRead:
         self.headers = {"Authorization": f"Bearer {token}"}
 
     def get(self, endpoint: str, what: str, *, params: dict | None = None):
+        payload, _ = self._get(f"{self.address}/api/v1{endpoint}", what, params)
+        return payload
+
+    def list(self, endpoint: str, what: str, *, params: dict | None = None) -> list[dict]:
+        url = f"{self.address}/api/v1{endpoint}"
+        expected = urlsplit(url)
+        query = {"per_page": 100, **(params or {})}
+        seen, items = set(), []
+        while url:
+            if url in seen or urlsplit(url)[:3] != expected[:3]:
+                raise ValueError(f"Canvas returned an unexpected page link while checking {what}.")
+            seen.add(url)
+            content, next_link = self._get(url, what, query)
+            if not isinstance(content, list) or any(not isinstance(entry, dict) for entry in content):
+                raise ValueError(f"Canvas returned an unreadable list for {what}.")
+            items.extend(content)
+            url = urljoin(url, next_link) if next_link else None
+            query = None
+        return items
+
+    def _get(self, url: str, what: str, params: dict | None):
         try:
-            response = _canvas_retry.request("GET", f"{self.address}/api/v1{endpoint}", headers=self.headers,
+            response = _canvas_retry.request("GET", url, headers=self.headers,
                                              params=params, timeout=30, allow_redirects=False, client=requests)
         except requests.RequestException:
             raise ValueError(f"Canvas did not answer the check for {what}.") from None
         if response.status_code != 200:
             raise ValueError(f"Canvas returned HTTP {response.status_code} while checking {what}.")
         try:
-            return response.json()
+            content = response.json()
         except ValueError:
             raise ValueError(f"Canvas sent unreadable data for {what}.") from None
+        next_link = next((link.get("url") for link in requests.utils.parse_header_links(
+            getattr(response, "headers", {}).get("Link", "")) if link.get("rel") == "next"), None)
+        return content, next_link
 
 
 def _lookup_courses(specs: list[CourseSpec], canvas: _CanvasRead | None = None) -> tuple[str, dict[str, CoursePreview]]:
