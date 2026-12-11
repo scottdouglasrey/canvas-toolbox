@@ -44,6 +44,10 @@ The term when a developed course is taught in an attached Course Section and
 feedback is tracked for work now or after the pilot. The project records the
 toolbox revision used for the pilot.
 
+**Project archive**
+A completed project under `_Archive/` with its summary, course histories,
+and the recorded location of the Master export and course backups.
+
 ### People
 
 **User**:

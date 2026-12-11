@@ -27,6 +27,8 @@ skills:
   path: skills/pilot-changes
 - id: pilot-meeting
   path: skills/pilot-meeting
+- id: project-archive
+  path: skills/project-archive
 - id: improve
   path: skills/improve
 - id: scheduled-peer-review

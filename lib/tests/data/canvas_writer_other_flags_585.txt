@@ -85,7 +85,9 @@ exempt_by_date.py --before-week
 exempt_by_date.py --deid-code
 exempt_by_date.py --undo
 exempt_by_date.py --user-id
+export_imscc.py --archive-receipt
 export_imscc.py --output
+export_imscc.py --resume
 grader_audit_workflow.py --all-assignments
 grader_audit_workflow.py --allow-enrolled
 grader_audit_workflow.py --assignment-id

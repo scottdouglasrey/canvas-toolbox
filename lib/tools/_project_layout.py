@@ -133,9 +133,10 @@ def write_status(folder: Path, *, title: str, courses: list[dict], version: str,
     (folder / "CHANGES.md").touch()
 
 
-def status_entries(root: Path) -> list[tuple[Path, dict, str]]:
+def status_entries(root: Path, *, include_archive: bool = False) -> list[tuple[Path, dict, str]]:
     entries = []
-    for lane in (PROJECTS, QUICK_CHANGES):
+    lanes = (PROJECTS, QUICK_CHANGES, ARCHIVE) if include_archive else (PROJECTS, QUICK_CHANGES)
+    for lane in lanes:
         directory = root / lane
         if not directory.exists():
             continue
@@ -152,7 +153,7 @@ def refresh_overview(root: Path) -> Path:
         return escape(" ".join(str(value).split())).replace("|", "&#124;").replace("[", "&#91;").replace("]", "&#93;")
 
     lines = ["# Projects", "", "| Project | Stage | Courses | Last updated |", "| --- | --- | --- | --- |"]
-    for folder, status, _ in status_entries(root):
+    for folder, status, _ in status_entries(root, include_archive=True):
         label = cell(folder.name)
         href = quote((folder / "README.md").relative_to(root).as_posix())
         courses = "<br>".join(cell(f"{c['name']} ({c['id']}, {c['role']})" +

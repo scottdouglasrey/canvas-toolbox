@@ -16,6 +16,7 @@ packages:
   - project-stages
   - pilot-changes
   - pilot-meeting
+  - project-archive
   - improve
   - scheduled-peer-review
   tool_count: 51

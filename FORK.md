@@ -50,6 +50,13 @@ work, and which items are published.
 The [pilot meeting skill](skills/pilot-meeting/SKILL.md) records de-identified
 feedback on the improvement board with the pilot week and timing.
 
+The [project archive skill](skills/project-archive/SKILL.md) checks each
+existing mirror, records a final local milestone, verifies Git bundles and
+the Master export, and records the backup location. After confirmation it
+removes reproducible toolbox files, preserves course files and history, and
+moves the project to `_Archive/`. Archived projects stay visible in the
+overview. Compression and deletion are separate local operations.
+
 To bring in upstream changes, fetch `upstream`, review `CHANGELOG.md` since the
 version above, and merge on a local feature branch. Record the new upstream
 version here, run the test suite, then merge to local `main` after it passes.
@@ -70,6 +77,7 @@ change.
 | `lib/tools/cb_init.py` | Add flat installation into a specified course folder using the local checkout. |
 | `lib/tools/cb_flatten.py` | Install from local `main`, keep course settings local, and enforce the pilot toolbox freeze unless the user approves a named fix at a specific revision. |
 | `lib/tools/cb_update.py` | Route flat updates through the local-source installer, including approved pilot fixes, and honor the optional Canvas token check setting. |
+| `lib/tools/export_imscc.py` | Use the shared token, verify the cartridge, and record the source course and export for the archive checklist. |
 | `lib/tools/canvas_sync.py` | Reconcile before sending course content, scope targeted conflicts, support reviewed overwrites, and check mirror equality for project milestones. Share complete reads with project setup and distinguish confirmed Canvas updates in the log. |
 | `lib/tools/canvas_course_guard.py` | Refuse course-content writes to confirmed Blueprint children and require each pilot Canvas write to use the target course's own folder. One-student interventions and incomplete course checks follow upstream behavior. |
 | `lib/tests/test_accommodation_guard.py` | Verify that an allowed one-student intervention names the Blueprint child course in its advisory. |

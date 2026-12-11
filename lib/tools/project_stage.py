@@ -61,7 +61,7 @@ def _require_match(folder: Path) -> None:
     command = [sys.executable, str(folder / "lib/tools/canvas_sync.py"), "--reconcile", "--require-match"]
     result = subprocess.run(command, cwd=folder, env=_environment())
     if result.returncode:
-        raise ValueError("The read-only reconciliation must show the Dev mirror matches Canvas.")
+        raise ValueError(f"The read-only reconciliation must show {folder.name} matches Canvas.")
 
 
 def _cards(folder: Path) -> list[tuple[str, str, str]]:
