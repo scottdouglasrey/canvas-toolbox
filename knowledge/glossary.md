@@ -30,6 +30,10 @@ and term. A section is mirrored only on request.
 A workspace folder for smaller course requests, with one reusable folder per
 Canvas course and status `open` or `done`.
 
+**Change report**
+A plain-language summary of recorded course changes for a period. It uses the
+course's local history, change notes, and Canvas update log.
+
 ### People
 
 **User**:

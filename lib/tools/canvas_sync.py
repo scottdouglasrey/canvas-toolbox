@@ -101,7 +101,7 @@ def _vprint(*args, **kwargs):
 def _log_push(summary: str, comment: str, files_pushed: list[str], direction: str = "update") -> None:
     """Append a commit-style entry to .canvas/push_log.md."""
     from datetime import datetime, timezone
-    ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    ts = datetime.now(timezone.utc).isoformat()
     PUSH_LOG.parent.mkdir(parents=True, exist_ok=True)
     with PUSH_LOG.open("a", encoding="utf-8") as f:
         f.write(f"\n## [{direction.upper()}] {summary}\n")
@@ -2553,6 +2553,7 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None,
     # otherwise push prints "Nothing to push" in the same breath as pushing the
     # syllabus, and the operator cannot tell whether the write landed.
     pushed_course_level: list = []
+    course_level_paths: list[str] = []
 
     # Check homepage separately — tracked under index["homepage"], not index["files"]
     homepage_meta = index.get("homepage")
@@ -2584,6 +2585,7 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None,
                     before = _record_canvas_version("homepage", index["homepage"])
                     _share_canvas_version(index, "Page", index["homepage"], before)
                     pushed_course_level.append("Homepage")
+                    course_level_paths.append(str(homepage_path))
                     print(f"    OK")
                 else:
                     print(f"    FAILED: {resp.text[:200]}")
@@ -2636,6 +2638,7 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None,
                     _record_canvas_version("course_settings", version)
                     index["course_canvas_hash"] = version.get("canvas_hash")
                 pushed_course_level.append("Course")
+                course_level_paths.append(str(course_path))
             else:
                 print("    (course_hash NOT advanced — --status will keep showing "
                       "this as modified until it applies)")
@@ -2667,10 +2670,14 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None,
                     index["syllabus"]["hash"] = current_hash
                     _record_canvas_version("syllabus", index["syllabus"])
                     pushed_course_level.append("Syllabus")
+                    course_level_paths.append(str(syllabus_path))
                     print(f"    OK")
                 else:
                     print(f"    FAILED: {result.get('error')}")
                 _save_index(index)
+
+    if course_level_paths:
+        _log_push("Course content update", "", course_level_paths, direction="updated")
 
     push_candidates = {}
     for filepath_str, meta in files.items():
@@ -2716,6 +2723,7 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None,
     print(f"\nUpdating Canvas with {len(push_candidates)} changed file(s)...\n")
 
     pushed = 0
+    confirmed_paths: list[str] = []
     not_done: list[str] = []
     unsure_files: list[str] = []
     no_answer_in_a_row = 0  # Canvas down: stop instead of waiting out every file (#445)
@@ -2787,6 +2795,7 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None,
             _share_canvas_version(index, item_type, index["files"][filepath_str], before)
             print(f"    OK")
             pushed += 1
+            confirmed_paths.append(filepath_str)
         else:
             if not no_answer and item_type in _VERSION_CHECKED:
                 # Part of a send may have landed (a quiz's dates refused after its
@@ -2803,9 +2812,10 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None,
                 not_done.append(filepath_str)
 
     _save_index(index)
-    left_alone = set(run["changed"]) | set(run["not_checked"])
-    _log_push(summary, comment, [f for f in push_candidates if f not in left_alone],
-              direction="update")
+    if confirmed_paths:
+        _log_push(summary, comment, confirmed_paths, direction="updated")
+    if not_done or unsure_files:
+        _log_push(summary, comment, not_done + unsure_files, direction="update attempt")
     print(f"\nUpdated {pushed}/{len(push_candidates)} files in Canvas.")
     if not_done:
         # Done / not done / unsure (#445). An update is safe to repeat: the next run

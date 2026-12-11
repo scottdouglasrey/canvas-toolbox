@@ -10,9 +10,11 @@ packages:
   - course-build
   - reconcile-canvas
   - project-setup
+  - quick-changes
+  - change-reports
   - improve
   - scheduled-peer-review
-  tool_count: 46
+  tool_count: 48
 - id: grading
   version: 2.0.0
   name: Grading

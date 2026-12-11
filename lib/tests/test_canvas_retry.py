@@ -146,7 +146,7 @@ def test_a_negative_retry_after_falls_back_to_the_usual_wait(monkeypatch):
 
 # --- the update run's closing lines and its stop --------------------------------
 
-def _push(monkeypatch, tmp_path, capsys, page_result):
+def _push(monkeypatch, tmp_path, capsys, page_result, log=lambda *a, **k: None):
     import canvas_sync as cs
     # Run in an empty folder: from the toolkit checkout, a local course/ mirror's
     # _course.json made the update send its dates to the real Canvas.
@@ -159,7 +159,7 @@ def _push(monkeypatch, tmp_path, capsys, page_result):
     monkeypatch.setattr(cs, "_check_env", lambda: None)
     monkeypatch.setattr(cs, "_load_index", lambda: {"files": files})
     monkeypatch.setattr(cs, "_save_index", lambda index: None)
-    monkeypatch.setattr(cs, "_log_push", lambda *a, **k: None)
+    monkeypatch.setattr(cs, "_log_push", log)
     monkeypatch.setattr(cs, "_push_page", page_result)
     # Canvas unchanged since the refresh (#646 has its own tests); no read-back.
     monkeypatch.setattr(cs, "_ok_to_send", lambda *a: "same")
@@ -194,6 +194,19 @@ def test_a_file_whose_create_may_have_landed_is_unsure_not_not_done(monkeypatch,
     assert "Unsure: 1 file(s)" in out and "page0.html" in out.split("Unsure: 1 file(s)")[1]
     assert "Not done" not in out
     assert "Updated 4/5 files" in out
+
+
+def test_update_log_lists_successful_paths_separately_from_failed_attempts(monkeypatch, tmp_path, capsys):
+    attempts = {}
+
+    def log(summary, comment, paths, *, direction):
+        attempts[direction] = [Path(path).name for path in paths]
+
+    _push(monkeypatch, tmp_path, capsys, lambda path, _: path.name != "page0.html", log=log)
+    assert attempts == {
+        "updated": ["page1.html", "page2.html", "page3.html", "page4.html"],
+        "update attempt": ["page0.html"],
+    }
 
 
 def test_settle_looks_twice_then_gives_up_and_never_raises():

@@ -15,6 +15,10 @@ skills:
   path: skills/reconcile-canvas
 - id: project-setup
   path: skills/project-setup
+- id: quick-changes
+  path: skills/quick-changes
+- id: change-reports
+  path: skills/change-reports
 - id: improve
   path: skills/improve
 - id: scheduled-peer-review
@@ -139,6 +143,16 @@ tools:
   command: lib/tools/course_audit.py
   effect: read
   data_class: course_metadata
+  approval: none
+- id: quick-changes
+  command: lib/tools/quick_changes.py
+  effect: local_write
+  data_class: course_content
+  approval: none
+- id: course-change-report
+  command: lib/tools/course_change_report.py
+  effect: read
+  data_class: course_content
   approval: none
 - id: workload-audit
   command: lib/tools/workload_audit.py

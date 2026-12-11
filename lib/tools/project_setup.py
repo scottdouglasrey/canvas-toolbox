@@ -45,6 +45,8 @@ class CoursePreview:
     blueprint: bool
     child: bool
     students: int
+    workflow_state: str = ""
+    blueprint_names: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -124,41 +126,45 @@ def _source() -> Path:
     raise ValueError("Run project setup from the local admin fork or one of its installed course folders.")
 
 
-def _lookup_courses(specs: list[CourseSpec]) -> tuple[str, dict[str, CoursePreview]]:
-    credentials, _ = _global_values()
-    token = credentials.get("CANVAS_API_TOKEN")
-    address = credentials.get("CANVAS_BASE_URL", "").strip().rstrip("/")
-    if not token or not address:
-        raise ValueError("The Canvas token or address is missing from the token file.")
-    if "://" not in address:
-        address = f"https://{address}"
-    parsed = urlsplit(address)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname or any(
-            value is not None for value in (parsed.username, parsed.password)) or parsed.query or parsed.fragment:
-        raise ValueError("The Canvas address in the token file is invalid.")
-    headers = {"Authorization": f"Bearer {token}"}
+class _CanvasRead:
+    """Read course details with the shared credentials and retry behavior."""
 
-    def get(identifier: str, *, subscriptions: bool = False):
-        endpoint = f"{address}/api/v1/courses/{identifier}"
-        field = "Blueprint child status" if subscriptions else "course details"
-        params = None if subscriptions else {"include[]": ["term", "total_students"]}
-        if subscriptions:
-            endpoint += "/blueprint_subscriptions"
+    def __init__(self):
+        credentials, _ = _global_values()
+        token = credentials.get("CANVAS_API_TOKEN")
+        address = credentials.get("CANVAS_BASE_URL", "").strip().rstrip("/")
+        if not token or not address:
+            raise ValueError("The Canvas token or address is missing from the token file.")
+        if "://" not in address:
+            address = f"https://{address}"
+        parsed = urlsplit(address)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or any(
+                value is not None for value in (parsed.username, parsed.password)) or parsed.query or parsed.fragment:
+            raise ValueError("The Canvas address in the token file is invalid.")
+        self.address = address
+        self.headers = {"Authorization": f"Bearer {token}"}
+
+    def get(self, endpoint: str, what: str, *, params: dict | None = None):
         try:
-            response = _canvas_retry.request("GET", endpoint, headers=headers, params=params, timeout=30,
-                                             allow_redirects=False, client=requests)
+            response = _canvas_retry.request("GET", f"{self.address}/api/v1{endpoint}", headers=self.headers,
+                                             params=params, timeout=30, allow_redirects=False, client=requests)
         except requests.RequestException:
-            raise ValueError(f"Canvas did not answer the {field} check for course {identifier}.") from None
+            raise ValueError(f"Canvas did not answer the check for {what}.") from None
         if response.status_code != 200:
-            raise ValueError(f"Canvas returned HTTP {response.status_code} for {field} on course {identifier}.")
+            raise ValueError(f"Canvas returned HTTP {response.status_code} while checking {what}.")
         try:
             return response.json()
         except ValueError:
-            raise ValueError(f"Canvas sent unreadable {field} for course {identifier}.") from None
+            raise ValueError(f"Canvas sent unreadable data for {what}.") from None
 
+
+def _lookup_courses(specs: list[CourseSpec], canvas: _CanvasRead | None = None) -> tuple[str, dict[str, CoursePreview]]:
+    canvas = canvas or _CanvasRead()
     courses = {}
     for spec in specs:
-        course = get(spec.id)
+        endpoint = f"/courses/{spec.id}"
+        course = canvas.get(endpoint, f"course details for course {spec.id}",
+                            params={"include[]": ["term", "total_students"]})
         if not isinstance(course, dict) or str(course.get("id")) != spec.id:
             raise ValueError(f"Canvas did not return the requested course {spec.id}.")
         name, code = course.get("name"), course.get("course_code")
@@ -169,11 +175,16 @@ def _lookup_courses(specs: list[CourseSpec]) -> tuple[str, dict[str, CoursePrevi
                 or "term" not in course or (term_data is not None and not isinstance(term, str))
                 or not isinstance(parent, bool) or type(students) is not int or students < 0):
             raise ValueError(f"Canvas did not return complete course details for course {spec.id}.")
-        subscriptions = get(spec.id, subscriptions=True)
+        subscriptions = canvas.get(f"{endpoint}/blueprint_subscriptions", f"Blueprint child status for course {spec.id}")
         if not isinstance(subscriptions, list) or any(not isinstance(item, dict) for item in subscriptions):
             raise ValueError(f"Canvas returned unreadable Blueprint child status for course {spec.id}.")
-        courses[spec.id] = CoursePreview(name, code, term, parent, bool(subscriptions), students)
-    return address, courses
+        parents = [item.get("blueprint_course") for item in subscriptions]
+        blueprint_names = tuple(entry["name"] for entry in parents
+                                if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+                                and entry["name"].strip())
+        courses[spec.id] = CoursePreview(name, code, term, parent, bool(subscriptions), students,
+                                         course.get("workflow_state") or "", blueprint_names)
+    return canvas.address, courses
 
 
 def _show_preview(plan: SetupPlan) -> None:
