@@ -18,7 +18,7 @@ PROJECTS = "Projects"
 QUICK_CHANGES = "Quick Changes"
 ARCHIVE = "_Archive"
 WORKSPACE_NAME = "Canvas Course Repos"
-ROLES = ("dev", "blueprint", "master", "sandbox")
+ROLES = ("dev", "blueprint", "master", "sandbox", "section")
 PROJECT_STAGES = {"planning", "development", "pilot-prep", "pilot", "post-pilot", "complete", "archived"}
 QUICK_STAGES = {"open", "done"}
 

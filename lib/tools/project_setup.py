@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import argparse
 from contextlib import chdir
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,12 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import tomllib
+from urllib.parse import urlsplit
+
+import requests
+
+import _canvas_retry
+from _env_loader import _global_values
 
 from _project_layout import (
     ARCHIVE, PROJECTS, QUICK_CHANGES, ROLES, WORKSPACE_NAME, course_id, read_status,
@@ -22,7 +29,6 @@ from _project_layout import (
 
 
 INSTALL_ROOT = Path(__file__).resolve().parents[2]
-ROLE_LABELS = {"dev": "Dev", "blueprint": "Blueprint", "master": "Master", "sandbox": "Sandbox"}
 
 
 @dataclass(frozen=True)
@@ -31,10 +37,41 @@ class CourseSpec:
     role: str
 
 
+@dataclass(frozen=True)
+class CoursePreview:
+    name: str
+    code: str
+    term: str | None
+    blueprint: bool
+    child: bool
+    students: int
+
+
+@dataclass(frozen=True)
+class SetupPlan:
+    root: Path
+    source: Path
+    revision: str
+    title: str
+    brief: str
+    quick: bool
+    address: str
+    courses: tuple[tuple[CourseSpec, CoursePreview], ...]
+    mirror_sections: frozenset[str]
+
+    def creates_mirror(self, spec: CourseSpec) -> bool:
+        return spec.role != "section" or spec.id in self.mirror_sections
+
+    def confirmation(self) -> str:
+        data = asdict(self)
+        data.update(root=str(self.root), source=str(self.source), mirror_sections=sorted(self.mirror_sections))
+        return sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
 def _spec(text: str) -> CourseSpec:
     identifier, _, role = text.partition(":")
     if not re.fullmatch(r"[1-9][0-9]*", identifier) or role not in ROLES:
-        raise argparse.ArgumentTypeError("Use ID:role with role dev, blueprint, master, or sandbox.")
+        raise argparse.ArgumentTypeError(f"Use ID:role with one of {', '.join(ROLES)}.")
     return CourseSpec(identifier, role)
 
 
@@ -87,6 +124,86 @@ def _source() -> Path:
     raise ValueError("Run project setup from the local admin fork or one of its installed course folders.")
 
 
+def _lookup_courses(specs: list[CourseSpec]) -> tuple[str, dict[str, CoursePreview]]:
+    credentials, _ = _global_values()
+    token = credentials.get("CANVAS_API_TOKEN")
+    address = credentials.get("CANVAS_BASE_URL", "").strip().rstrip("/")
+    if not token or not address:
+        raise ValueError("The Canvas token or address is missing from the token file.")
+    if "://" not in address:
+        address = f"https://{address}"
+    parsed = urlsplit(address)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or any(
+            value is not None for value in (parsed.username, parsed.password)) or parsed.query or parsed.fragment:
+        raise ValueError("The Canvas address in the token file is invalid.")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    def get(identifier: str, *, subscriptions: bool = False):
+        endpoint = f"{address}/api/v1/courses/{identifier}"
+        field = "Blueprint child status" if subscriptions else "course details"
+        params = None if subscriptions else {"include[]": ["term", "total_students"]}
+        if subscriptions:
+            endpoint += "/blueprint_subscriptions"
+        try:
+            response = _canvas_retry.request("GET", endpoint, headers=headers, params=params, timeout=30,
+                                             allow_redirects=False, client=requests)
+        except requests.RequestException:
+            raise ValueError(f"Canvas did not answer the {field} check for course {identifier}.") from None
+        if response.status_code != 200:
+            raise ValueError(f"Canvas returned HTTP {response.status_code} for {field} on course {identifier}.")
+        try:
+            return response.json()
+        except ValueError:
+            raise ValueError(f"Canvas sent unreadable {field} for course {identifier}.") from None
+
+    courses = {}
+    for spec in specs:
+        course = get(spec.id)
+        if not isinstance(course, dict) or str(course.get("id")) != spec.id:
+            raise ValueError(f"Canvas did not return the requested course {spec.id}.")
+        name, code = course.get("name"), course.get("course_code")
+        term_data = course.get("term")
+        term = term_data.get("name") if isinstance(term_data, dict) else None
+        parent, students = course.get("blueprint"), course.get("total_students")
+        if (not all(isinstance(value, str) and value.strip() for value in (name, code))
+                or "term" not in course or (term_data is not None and not isinstance(term, str))
+                or not isinstance(parent, bool) or type(students) is not int or students < 0):
+            raise ValueError(f"Canvas did not return complete course details for course {spec.id}.")
+        subscriptions = get(spec.id, subscriptions=True)
+        if not isinstance(subscriptions, list) or any(not isinstance(item, dict) for item in subscriptions):
+            raise ValueError(f"Canvas returned unreadable Blueprint child status for course {spec.id}.")
+        courses[spec.id] = CoursePreview(name, code, term, parent, bool(subscriptions), students)
+    return address, courses
+
+
+def _show_preview(plan: SetupPlan) -> None:
+    target = "Quick Changes" if plan.quick else f"project {plan.title}"
+    print(f"Canvas course preview for {target} in {plan.root}")
+    print(f"Canvas address: {plan.address}")
+    for spec, course in plan.courses:
+        enrolled = f"yes ({course.students})" if course.students else "no"
+        name, code, term = (" ".join(value.split()) for value in (course.name, course.code, course.term or "not specified"))
+        print(f"- {name} ({spec.id}), code {code}, term {term}")
+        print(f"  Blueprint: {'yes' if course.blueprint else 'no'}. "
+              f"Blueprint child: {'yes' if course.child else 'no'}. Students enrolled: {enrolled}.")
+        if plan.creates_mirror(spec):
+            action = "prepare a course folder and mirror if needed"
+        elif plan.quick:
+            action = "prepare a course folder without an initial mirror"
+        else:
+            action = "record in the project README only"
+        print(f"  Requested role: {spec.role}. Plan: {action}.")
+        if spec.role != "section" and course.child:
+            print("  Role check: this is a Blueprint child. Use section for a live child course.")
+        if spec.role == "blueprint" and not course.blueprint:
+            print("  Role check: the requested Blueprint course is not a Blueprint parent.")
+        if spec.role != "blueprint" and course.blueprint:
+            print("  Role check: this course is a Blueprint parent. Check whether the blueprint role fits.")
+        if course.students and spec.role != "section":
+            print("  Role check: this course already has students. Check whether the section role fits.")
+    print(f"Confirmation code: {plan.confirmation()}")
+
+
 def _install(folder: Path, source: Path) -> None:
     command = [sys.executable, str(source / "lib/tools/cb_flatten.py"), "--course-root", str(folder),
                "--remote", str(source), "--apply", "--no-token-check"]
@@ -95,8 +212,8 @@ def _install(folder: Path, source: Path) -> None:
         raise ValueError("The local toolbox could not be installed into the new course folder.")
 
 
-def _pull(folder: Path, identifier: str) -> None:
-    command = [sys.executable, str(folder / "lib/tools/project_setup.py"), "_initial-pull", identifier]
+def _pull(folder: Path, identifier: str, address: str) -> None:
+    command = [sys.executable, str(folder / "lib/tools/project_setup.py"), "_initial-pull", identifier, address]
     result = subprocess.run(command, cwd=folder, env=_environment(), text=True, capture_output=True)
     if result.returncode:
         # The child emits a bounded error with no response body or credentials.
@@ -104,7 +221,7 @@ def _pull(folder: Path, identifier: str) -> None:
         raise ValueError(f"Could not refresh Canvas course {identifier}. {error.removeprefix('Initial refresh: ')}".strip())
 
 
-def _initial_pull(identifier: str) -> int:
+def _initial_pull(identifier: str, address: str) -> int:
     import canvas_sync
 
     try:
@@ -114,6 +231,8 @@ def _initial_pull(identifier: str) -> int:
             raise ValueError("The initial refresh requires a new course folder.")
         if not canvas_sync.CANVAS_API_TOKEN or not canvas_sync.CANVAS_BASE_URL:
             raise ValueError("The Canvas token or address is missing from the token file.")
+        if canvas_sync.CANVAS_BASE_URL != address:
+            raise ValueError("The Canvas address changed after the preview.")
         canvas_sync.QUIET = True
         canvas_sync.pull_complete_course()
     except canvas_sync.requests.HTTPError as exc:
@@ -150,27 +269,25 @@ def _init_repo(folder: Path, source: Path, identifier: str) -> None:
     (folder / ".gitignore").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def _setup_course(folder: Path, source: Path, revision: str, requested: CourseSpec) -> tuple[dict, str]:
-    _init_repo(folder, source, requested.id)
-    _install(folder, source)
+def _setup_course(folder: Path, plan: SetupPlan, spec: CourseSpec) -> set[str]:
+    _init_repo(folder, plan.source, spec.id)
+    _install(folder, plan.source)
     if (_git(folder, "remote").stdout.strip() or
-            _git(folder / ".canvas-toolbox", "rev-parse", "HEAD").stdout.strip() != revision):
+            _git(folder / ".canvas-toolbox", "rev-parse", "HEAD").stdout.strip() != plan.revision):
         raise ValueError("The course folder did not install the expected local toolbox revision.")
-    _pull(folder, requested.id)
+    if not plan.creates_mirror(spec):
+        return set()
+    _pull(folder, spec.id, plan.address)
     index = json.loads((folder / ".canvas/index.json").read_text(encoding="utf-8"))
-    meta = index["course"]
-    if str(index.get("course_id")) != requested.id or str(meta.get("canvas_id")) != requested.id:
+    if (str(index.get("course_id")) != spec.id or str(index["course"].get("canvas_id")) != spec.id
+            or index.get("base_url") != plan.address):
         raise ValueError("The course mirror disagrees with the requested Canvas course.")
-    name = meta.get("name") or meta.get("course_code") or f"Course {requested.id}"
-    return ({"id": int(requested.id), "role": requested.role, "name": name, "term": meta.get("term")},
-            meta.get("course_code") or name)
+    return set(index["mirror_hashes"])
 
 
-def _first_commit(folder: Path, today: str, quick: bool) -> None:
+def _first_commit(folder: Path, today: str, quick: bool, mirror: set[str], pulled: bool) -> None:
     from _canvas_reconcile import _safe_paths
 
-    index = json.loads((folder / ".canvas/index.json").read_text(encoding="utf-8"))
-    mirror = set(index["mirror_hashes"])
     with chdir(folder):
         _safe_paths(mirror)
     files = [".gitignore", *sorted(mirror)]
@@ -178,117 +295,147 @@ def _first_commit(folder: Path, today: str, quick: bool) -> None:
     if quick:
         files.extend(("README.md", "CHANGES.md"))
     _git(folder, "add", "-f", "--", *files)
-    _git(folder, "commit", "-qm", f"Initial pull from Canvas, {today}")
+    message = "Initial pull from Canvas" if pulled else "Set up local course folder"
+    _git(folder, "commit", "-qm", f"{message}, {today}")
 
 
 def _matches(status: dict, requests: list[CourseSpec]) -> bool:
     return {(str(c["id"]), c["role"]) for c in status["courses"]} == {(c.id, c.role) for c in requests}
 
 
-def _check_existing_course(folder: Path, identifier: str) -> None:
+def _check_existing_course(folder: Path, identifier: str, *, allow_missing_mirror: bool = False) -> bool:
     if (folder.is_symlink() or not (folder / ".git").exists()
             or not (folder / ".canvas-toolbox/.git").exists() or course_id(folder) != identifier):
         raise ValueError(f"Check the existing local folder for Canvas course {identifier} before reusing it.")
     mirror = folder / ".canvas/index.json"
-    if mirror.parent.is_symlink() or mirror.is_symlink() or not mirror.is_file():
+    if (mirror.parent.is_symlink() or mirror.is_symlink()
+            or (not mirror.is_file() and (mirror.exists() or not allow_missing_mirror))):
         raise ValueError(f"The existing folder for Canvas course {identifier} has no verified course mirror.")
-    if (str(json.loads(mirror.read_text(encoding="utf-8")).get("course_id")) != identifier
-            or _git(folder, "remote").stdout.strip()):
+    if (_git(folder, "remote").stdout.strip() or
+            (mirror.is_file() and str(json.loads(mirror.read_text(encoding="utf-8")).get("course_id")) != identifier)):
         raise ValueError(f"The existing folder's Canvas course ID or Git settings need review ({identifier}).")
     _git(folder, "rev-parse", "--verify", "HEAD")
+    return mirror.is_file()
 
 
-def _existing(root: Path, title: str, requests: list[CourseSpec], quick: bool) -> Path | None:
-    lane = root / (QUICK_CHANGES if quick else PROJECTS)
-    if quick:
-        identifier = requests[0].id
+def _existing(lane: Path, plan: SetupPlan) -> tuple[Path | None, set[str]]:
+    specs = [spec for spec, _ in plan.courses]
+    if plan.quick:
+        spec = specs[0]
+        identifier = spec.id
         matches = [p for p in lane.iterdir() if p.name.endswith(f" ({identifier})")]
         if not matches:
-            return None
+            return None, set()
         if len(matches) != 1 or matches[0].is_symlink():
             raise ValueError(f"Several or linked Quick Changes paths match Canvas course {identifier}.")
         candidate = matches[0]
         record = read_status(candidate)
-        if not record or not _matches(record[0], requests):
+        if not record or not _matches(record[0], specs):
             raise ValueError(f"The existing Quick Changes folder for course {identifier} needs review before reuse.")
-        _check_existing_course(candidate, identifier)
-        return candidate
-    matches = [folder for folder, status, body in status_entries(root) if folder.parent == lane
-               and body.lstrip().splitlines()[:1] == [f"# {title}"] and _matches(status, requests)]
+        has_mirror = _check_existing_course(candidate, identifier, allow_missing_mirror=spec.role == "section")
+        if not has_mirror and plan.creates_mirror(spec):
+            raise ValueError(f"{candidate} already exists. Use the course refresh from that folder to add its mirror.")
+        return candidate, {identifier}
+    matches = [folder for folder, status, body in status_entries(plan.root) if folder.parent == lane
+               and body.lstrip().splitlines()[:1] == [f"# {plan.title}"] and _matches(status, specs)]
     if not matches:
-        return None
+        return None, set()
     if len(matches) != 1:
         raise ValueError("Several existing projects match this request.")
-    for request in requests:
-        candidates = [p for p in matches[0].iterdir() if p.name.endswith(f" ({request.id})")]
+    present = set()
+    for spec in specs:
+        candidates = [p for p in matches[0].iterdir() if p.name.endswith(f" ({spec.id})")]
+        if not candidates and spec.role == "section":
+            continue
         if len(candidates) != 1:
-            raise ValueError(f"The existing project needs one verified folder for Canvas course {request.id}.")
-        _check_existing_course(candidates[0], request.id)
-    return matches[0]
+            raise ValueError(f"The existing project needs one verified folder for Canvas course {spec.id}.")
+        _check_existing_course(candidates[0], spec.id)
+        present.add(spec.id)
+    return matches[0], present
 
 
-def setup(root: Path, source: Path, requests: list[CourseSpec], *, title: str = "",
-          brief: str = "", quick: bool = False) -> tuple[Path, bool]:
-    root = workspace_path(root)
-    if not requests or len({r.id for r in requests}) != len(requests) or (quick and len(requests) != 1):
-        raise ValueError("Choose distinct Canvas courses, with exactly one course for Quick Changes.")
-    title = _part(title) if not quick else ""
+def _status(spec: CourseSpec, course: CoursePreview) -> dict:
+    return {"id": int(spec.id), "role": spec.role, "name": course.name, "term": course.term}
+
+
+def _setup(plan: SetupPlan) -> tuple[Path, str]:
+    root = workspace_path(plan.root)
     root.mkdir(parents=True, exist_ok=True)
     with workspace_lock(root):
-        for lane in (PROJECTS, QUICK_CHANGES, ARCHIVE):
-            (root / lane).mkdir(exist_ok=True)
-        status_entries(root)  # catch unreadable workspace status before fetching courses
-        if existing := _existing(root, title, requests, quick):
+        for name in (PROJECTS, QUICK_CHANGES, ARCHIVE):
+            (root / name).mkdir(exist_ok=True)
+        status_entries(root)
+        lane = root / (QUICK_CHANGES if plan.quick else PROJECTS)
+        existing, present = _existing(lane, plan)
+        to_prepare = [(spec, course) for spec, course in plan.courses
+                      if spec.id not in present and (plan.quick or plan.creates_mirror(spec))]
+        if existing and not to_prepare:
             refresh_overview(root)
-            return existing, False
+            return existing, "Using existing"
 
-        revision = _git(source, "rev-parse", "--verify", "refs/heads/main").stdout.strip()
+        anchor, anchor_course = min(plan.courses, key=lambda pair: ROLES.index(pair[0].role))
+        label = anchor_course.code
+        if existing:
+            destination = existing
+        elif plan.quick:
+            destination = lane / _folder_name(label, f"({anchor.id})")
+        else:
+            base = _folder_name(plan.title) if plan.title.casefold().startswith(_part(label).casefold() + " ") else _folder_name(label, plan.title)
+            destination = lane / base
+        version = tomllib.loads(_git(plan.source, "show", f"{plan.revision}:pyproject.toml").stdout)["project"]["version"]
         today = date.today().isoformat()
         with TemporaryDirectory(prefix=".project-setup-", dir=root) as scratch:
-            staging = Path(scratch)
-            project = staging / "project"
+            project = Path(scratch) / "project"
             project.mkdir()
-            records = []
-            for request in requests:
-                print(f"Preparing local course {request.id} ({request.role}).", flush=True)
-                folder = project / request.id
-                metadata, label = _setup_course(folder, source, revision, request)
-                records.append((folder, metadata, label))
-            anchor = min(records, key=lambda row: ROLES.index(row[1]["role"]))
-            version = tomllib.loads((anchor[0] / ".canvas-toolbox/pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
-            label = anchor[2]
-            if quick:
-                folder, metadata, _ = anchor
-                destination = root / QUICK_CHANGES / _folder_name(label, f"({metadata['id']})")
-                write_status(folder, title=metadata["name"], courses=[metadata], version=version,
-                             updated=today, quick=True)
-                _first_commit(folder, today, quick=True)
-                project = folder
+            for spec, course in to_prepare:
+                term = f" {course.term}" if spec.role in {"blueprint", "section"} and course.term else ""
+                folder = project / (destination.name if plan.quick else
+                                     _folder_name(label, f"{spec.role.title()}{term} ({spec.id})"))
+                print(f"Preparing local course {spec.id} ({spec.role}).", flush=True)
+                mirror = _setup_course(folder, plan, spec)
+                if plan.quick:
+                    write_status(folder, title=course.name, courses=[_status(spec, course)], version=version,
+                                 updated=today, quick=True)
+                _first_commit(folder, today, plan.quick, mirror, plan.creates_mirror(spec))
+            if existing:
+                _publish_sections(project, destination)
             else:
-                name = _folder_name(title) if title.casefold().startswith(_part(label).casefold() + " ") else _folder_name(label, title)
-                destination = root / PROJECTS / name
-                for folder, metadata, _ in records:
-                    role = ROLE_LABELS[metadata["role"]]
-                    term = f" {metadata['term']}" if metadata["role"] == "blueprint" and metadata["term"] else ""
-                    target = project / _folder_name(label, f"{role}{term} ({metadata['id']})")
-                    folder.rename(target)
-                    _first_commit(target, today, quick=False)
-                write_status(project, title=title, courses=[m for _, m, _ in records], version=version,
-                             updated=today, quick=False, brief=brief)
-            if any(p.name.casefold() == destination.name.casefold() for p in destination.parent.iterdir()):
-                raise ValueError(f"A folder named {destination.name} already exists. Its contents were preserved.")
-            project.rename(destination)
+                if any(p.name.casefold() == destination.name.casefold() for p in lane.iterdir()):
+                    raise ValueError(f"A folder named {destination.name} already exists. Its contents were preserved.")
+                if plan.quick:
+                    project = project / destination.name
+                else:
+                    write_status(project, title=plan.title,
+                                 courses=[_status(spec, course) for spec, course in plan.courses],
+                                 version=version, updated=today, quick=False, brief=plan.brief)
+                project.rename(destination)
         try:
             refresh_overview(root)
         except (OSError, ValueError) as exc:
             raise ValueError(f"The course setup is at {destination}. The overview could not be refreshed. {exc}") from exc
-        return destination, True
+        return destination, "Added section mirrors to" if existing else "Created"
+
+
+def _publish_sections(staging: Path, project: Path) -> None:
+    folders = list(staging.iterdir())
+    occupied = {path.name.casefold() for path in project.iterdir()}
+    if any(folder.name.casefold() in occupied for folder in folders):
+        raise ValueError("A section folder name is already in use. Its contents were preserved.")
+    moved = []
+    try:
+        for folder in folders:
+            folder.rename(project / folder.name)
+            moved.append(folder)
+    except OSError:
+        for folder in reversed(moved):
+            (project / folder.name).rename(folder)
+        raise
 
 
 def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else argv
-    if len(arguments) == 2 and arguments[0] == "_initial-pull":
-        return _initial_pull(arguments[1])
+    if len(arguments) == 3 and arguments[0] == "_initial-pull":
+        return _initial_pull(arguments[1], arguments[2])
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
     project = actions.add_parser("project", help="set up a project and its course folders")
@@ -299,13 +446,31 @@ def main(argv: list[str] | None = None) -> int:
         action.add_argument("--course", action="append", required=True, type=_spec, metavar="ID:ROLE",
                             help="course ID and role (repeat for projects with several courses)")
         action.add_argument("--workspace", type=Path, help="course workspace, when different from the default")
+        action.add_argument("--mirror-section", action="append", default=[], metavar="ID",
+                            help="include an initial mirror for this section course")
+        action.add_argument("--confirm", metavar="CODE", help="apply the preview after the instructor confirms")
     args = parser.parse_args(arguments)
     try:
         source = _source()
-        root = args.workspace or workspace_from(Path.cwd()) or source.parent / WORKSPACE_NAME
-        folder, created = setup(root, source, args.course, title=getattr(args, "name", ""),
-                                brief=getattr(args, "brief", ""), quick=args.action == "quick")
-        print(f"{'Created' if created else 'Using existing'} {folder}")
+        root = workspace_path(args.workspace or workspace_from(Path.cwd()) or source.parent / WORKSPACE_NAME)
+        quick = args.action == "quick"
+        if len({spec.id for spec in args.course}) != len(args.course) or (quick and len(args.course) != 1):
+            raise ValueError("Choose distinct Canvas courses, with exactly one course for Quick Changes.")
+        title = "" if quick else _part(args.name)
+        mirror_sections = frozenset(args.mirror_section)
+        if not mirror_sections <= {spec.id for spec in args.course if spec.role == "section"}:
+            raise ValueError("Choose a course with the section role for each requested section mirror.")
+        revision = _git(source, "rev-parse", "--verify", "refs/heads/main").stdout.strip()
+        address, courses = _lookup_courses(args.course)
+        plan = SetupPlan(root, source, revision, title, getattr(args, "brief", ""), quick, address,
+                         tuple((spec, courses[spec.id]) for spec in args.course), mirror_sections)
+        if args.confirm != plan.confirmation():
+            _show_preview(plan)
+            if args.confirm is not None:
+                raise ValueError("The confirmation does not match this preview. Review the details again.")
+            return 0
+        folder, action = _setup(plan)
+        print(f"{action} {folder}")
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"Could not set up the course folder. {exc}", file=sys.stderr)
         return 2

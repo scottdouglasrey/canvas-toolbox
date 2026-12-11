@@ -16,9 +16,15 @@ be set in the hidden tooling copy before updates can resume. Existing course
 folders will be migrated separately.
 
 The [project setup skill](skills/project-setup/SKILL.md) creates new projects and
-reusable Quick Changes folders in the local course workspace. The overview is
-generated from the status blocks. From inside a course folder, locate its README
-and change log with `project_status.py --locate`.
+reusable Quick Changes folders in the local course workspace. Setup reads the
+courses' names, codes, terms, Blueprint status, and enrollment from Canvas,
+flags mismatched roles, and waits for confirmation before creating folders
+or pulling content. Use the `section` role for live courses such as pilot
+sections and Blueprint children. Projects record sections by ID, name, and
+term in their READMEs. Quick Changes sets up a reusable folder. Section
+mirrors require an explicit request, and the existing course guard applies to
+Canvas writes. The overview is generated from the status blocks. From inside
+a course folder, locate its README and change log with `project_status.py --locate`.
 
 To bring in upstream changes, fetch `upstream`, review `CHANGELOG.md` since the
 version above, and merge on a local feature branch. Record the new upstream
