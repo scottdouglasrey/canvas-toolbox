@@ -105,6 +105,21 @@ def check_session_scope(course_id: str, mode: str, label: str = "course") -> Non
     """Refuse a write to a course outside the folder's declared scope (#444)."""
     scope = session_course_ids()
     cid = str(course_id).strip()
+    if mode == "write":
+        from pathlib import Path
+
+        here = Path.cwd()
+        course = next((path for path in (here, *here.parents) if path.parent.parent.name == "Projects"), None)
+        if course is not None and (course.parent / "README.md").is_file():
+            from _project_layout import course_id as folder_course_id, project_status
+
+            try:
+                _, status = project_status(course)
+                if status["stage"] == "pilot" and folder_course_id(course) != cid:
+                    raise ValueError("During a pilot, open the target project's own course folder before updating Canvas.")
+            except (OSError, ValueError) as exc:
+                print(f"🔴 canvas_course_guard: REFUSING WRITE — {exc}", file=sys.stderr)
+                sys.exit(2)
     if not scope or cid in scope:
         return
     switched = {x.strip() for x in os.environ.get("CB_COURSE_SWITCH", "").split(",")}

@@ -12,6 +12,9 @@ Canvas with the approved changes through the Canvas REST API.
 > Canvas writes go through the toolkit (never a hand-rolled API call). This skill is
 > the content-sync *how*.
 
+In the admin fork, use the [pilot changes skill](../pilot-changes/SKILL.md)
+for course content in a project at the pilot stage.
+
 ## Core principle: the course folder is the source of truth
 
 The course folder is authoritative; **Canvas is the target.** Refresh from Canvas to

@@ -457,7 +457,7 @@ def _check_linked_items(candidates: list[Change]) -> None:
 
 def reconcile(sync, *, refresh: bool = False, accept: list[str] = (),
               updating: bool = False, overwrite: list[str] = (), target: str | None = None,
-              reviewed: dict | None = None) -> bool:
+              reviewed: dict | None = None, require_match: bool = False) -> bool:
     """Return whether the requested action can proceed. Never writes to Canvas."""
     try:
         if any(p.is_symlink() for p in (Path(".canvas"), sync.INDEX_PATH, REPORT, REVIEWED_VERSIONS)):
@@ -476,6 +476,9 @@ def reconcile(sync, *, refresh: bool = False, accept: list[str] = (),
         previous = (json.loads(REVIEWED_VERSIONS.read_text(encoding="utf-8"))
                     if REVIEWED_VERSIONS.is_file() else {})
         _show(changes)
+        if require_match and any(change.state != SAME for change in changes):
+            print("The course mirror still differs from Canvas. Resolve the report before continuing.")
+            return False
         conflicts = [c for c in changes if c.state in {BOTH, UNKNOWN}]
         by_path = {c.path: c for c in conflicts}
         if set(accept) - by_path.keys():

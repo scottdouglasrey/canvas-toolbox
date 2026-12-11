@@ -85,6 +85,16 @@ def forget_canvas_baseline(path):
     sync._save_index(index)
 
 
+def test_require_match_is_read_only_and_reports_a_mirror_difference(course):
+    pages, writes, _ = course
+    assert sync.main(["--reconcile", "--require-match"]) == 0
+    original = page("alpha").read_bytes()
+    pages["alpha"] = "<p>Canvas-only change</p>"
+    assert sync.main(["--reconcile", "--require-match"]) == 2
+    assert page("alpha").read_bytes() == original
+    assert not writes
+
+
 def test_classification_conflict_report_and_separate_canvas_commit(course, capsys):
     pages, writes, _ = course
     pages["alpha"] = "<p>Edited in Canvas</p>"

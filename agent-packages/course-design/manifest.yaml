@@ -21,6 +21,12 @@ skills:
   path: skills/change-reports
 - id: course-comparison
   path: skills/course-comparison
+- id: project-stages
+  path: skills/project-stages
+- id: pilot-changes
+  path: skills/pilot-changes
+- id: pilot-meeting
+  path: skills/pilot-meeting
 - id: improve
   path: skills/improve
 - id: scheduled-peer-review
@@ -159,6 +165,16 @@ tools:
 - id: course-compare
   command: lib/tools/course_compare.py
   effect: read
+  data_class: course_content
+  approval: none
+- id: project-stage
+  command: lib/tools/project_stage.py
+  effect: local_write
+  data_class: course_content
+  approval: none
+- id: pilot-change
+  command: lib/tools/pilot_change.py
+  effect: local_write
   data_class: course_content
   approval: none
 - id: workload-audit

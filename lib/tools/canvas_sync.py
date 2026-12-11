@@ -3301,6 +3301,8 @@ Change log:  .canvas/push_log.md  (appended on every --update and --pull <path>)
     parser.add_argument("--init", action="store_true", help="Pull full course into course/ (same as --pull with no path)")
     parser.add_argument("--status", action="store_true", help="Show changed files")
     parser.add_argument("--reconcile", action="store_true", help="Compare the course folder and Canvas")
+    parser.add_argument("--require-match", action="store_true",
+                        help="with --reconcile, require the local mirror to match Canvas")
     parser.add_argument("--refresh-local", action="store_true",
                         help="With --reconcile: refresh Canvas-only changes and commit them locally")
     parser.add_argument("--accept-canvas", action="append", default=[], metavar="FILE",
@@ -3356,6 +3358,8 @@ Change log:  .canvas/push_log.md  (appended on every --update and --pull <path>)
 
     if (args.refresh_local and not args.reconcile) or (args.accept_canvas and not args.refresh_local):
         parser.error("Use --refresh-local with --reconcile and --accept-canvas with both flags.")
+    if args.require_match and (not args.reconcile or args.refresh_local):
+        parser.error("Use --require-match with a read-only reconciliation.")
     if args.reconcile:
         if any((args.update is not None, args.pull is not None, args.init, args.status,
                 args.build, args.rebind, args.migrate_from, args.upload, args.set_todo_dates,
@@ -3367,7 +3371,7 @@ Change log:  .canvas/push_log.md  (appended on every --update and --pull <path>)
         try:
             with course_lock():
                 return 0 if reconcile(sys.modules[__name__], refresh=args.refresh_local,
-                                      accept=args.accept_canvas) else 2
+                                      accept=args.accept_canvas, require_match=args.require_match) else 2
         except (OSError, ValueError) as exc:
             print(f"Could not reconcile this course. {exc}", file=sys.stderr)
             return 2

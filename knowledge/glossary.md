@@ -39,6 +39,11 @@ A read-only report of current differences between a course mirror and Canvas,
 between a Dev or Master course and its Blueprint, or between the Blueprint and
 selected attached Course Sections.
 
+**Pilot**
+The term when a developed course is taught in an attached Course Section and
+feedback is tracked for work now or after the pilot. The project records the
+toolbox revision used for the pilot.
+
 ### People
 
 **User**:

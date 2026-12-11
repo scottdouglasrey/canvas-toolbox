@@ -13,9 +13,12 @@ packages:
   - quick-changes
   - change-reports
   - course-comparison
+  - project-stages
+  - pilot-changes
+  - pilot-meeting
   - improve
   - scheduled-peer-review
-  tool_count: 49
+  tool_count: 51
 - id: grading
   version: 2.0.0
   name: Grading

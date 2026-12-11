@@ -24,7 +24,7 @@ from _env_loader import _global_values
 
 from _project_layout import (
     ARCHIVE, PROJECTS, QUICK_CHANGES, ROLES, WORKSPACE_NAME, course_id, read_status,
-    refresh_overview, status_entries, workspace_from, workspace_lock, workspace_path, write_status,
+    refresh_overview, replace_status, status_entries, workspace_from, workspace_lock, workspace_path, write_status,
 )
 
 
@@ -148,7 +148,8 @@ class _CanvasRead:
         payload, _ = self._get(f"{self.address}/api/v1{endpoint}", what, params)
         return payload
 
-    def list(self, endpoint: str, what: str, *, params: dict | None = None) -> list[dict]:
+    def list(self, endpoint: str, what: str, *, params: dict | None = None,
+             envelope: str | None = None) -> list[dict]:
         url = f"{self.address}/api/v1{endpoint}"
         expected = urlsplit(url)
         query = {"per_page": 100, **(params or {})}
@@ -158,6 +159,8 @@ class _CanvasRead:
                 raise ValueError(f"Canvas returned an unexpected page link while checking {what}.")
             seen.add(url)
             content, next_link = self._get(url, what, query)
+            if envelope and isinstance(content, dict):
+                content = content.get(envelope)
             if not isinstance(content, list) or any(not isinstance(entry, dict) for entry in content):
                 raise ValueError(f"Canvas returned an unreadable list for {what}.")
             items.extend(content)
@@ -338,6 +341,16 @@ def _matches(status: dict, requests: list[CourseSpec]) -> bool:
     return {(str(c["id"]), c["role"]) for c in status["courses"]} == {(c.id, c.role) for c in requests}
 
 
+def _adds_pilot_blueprint(status: dict, requests: list[CourseSpec]) -> bool:
+    before = {(str(c["id"]), c["role"]) for c in status["courses"]}
+    after = {(c.id, c.role) for c in requests}
+    additions = after - before
+    return (status["stage"] == "pilot-prep" and before < after
+            and all(role != "blueprint" for _, role in before)
+            and sum(role == "blueprint" for _, role in additions) == 1
+            and all(role in {"blueprint", "section"} for _, role in additions))
+
+
 def _check_existing_course(folder: Path, identifier: str, *, allow_missing_mirror: bool = False) -> bool:
     if (folder.is_symlink() or not (folder / ".git").exists()
             or not (folder / ".canvas-toolbox/.git").exists() or course_id(folder) != identifier):
@@ -371,22 +384,29 @@ def _existing(lane: Path, plan: SetupPlan) -> tuple[Path | None, set[str]]:
         if not has_mirror and plan.creates_mirror(spec):
             raise ValueError(f"{candidate} already exists. Use the course refresh from that folder to add its mirror.")
         return candidate, {identifier}
-    matches = [folder for folder, status, body in status_entries(plan.root) if folder.parent == lane
-               and body.lstrip().splitlines()[:1] == [f"# {plan.title}"] and _matches(status, specs)]
+    matches = [(folder, status) for folder, status, body in status_entries(plan.root) if folder.parent == lane
+               and body.lstrip().splitlines()[:1] == [f"# {plan.title}"]
+               and (_matches(status, specs) or _adds_pilot_blueprint(status, specs))]
     if not matches:
         return None, set()
     if len(matches) != 1:
         raise ValueError("Several existing projects match this request.")
+    project, status = matches[0]
+    recorded = {str(course["id"]) for course in status["courses"]}
     present = set()
     for spec in specs:
-        candidates = [p for p in matches[0].iterdir() if p.name.endswith(f" ({spec.id})")]
+        candidates = [p for p in project.iterdir() if p.name.endswith(f" ({spec.id})")]
+        if spec.id not in recorded:
+            if candidates:
+                raise ValueError(f"The project already has an unrecorded folder for Canvas course {spec.id}.")
+            continue
         if not candidates and spec.role == "section":
             continue
         if len(candidates) != 1:
             raise ValueError(f"The existing project needs one verified folder for Canvas course {spec.id}.")
         _check_existing_course(candidates[0], spec.id)
         present.add(spec.id)
-    return matches[0], present
+    return project, present
 
 
 def _status(spec: CourseSpec, course: CoursePreview) -> dict:
@@ -407,6 +427,16 @@ def _setup(plan: SetupPlan) -> tuple[Path, str]:
         if existing and not to_prepare:
             refresh_overview(root)
             return existing, "Using existing"
+        updated_status = None
+        if existing:
+            status, _ = read_status(existing)
+            if status["stage"] == "pilot":
+                raise ValueError("Prepare additional course folders before the pilot toolbox is frozen.")
+            recorded = {str(course["id"]) for course in status["courses"]}
+            added = [_status(spec, course) for spec, course in plan.courses if spec.id not in recorded]
+            if added:
+                updated_status = {**status, "courses": [*status["courses"], *added],
+                                  "last_updated": date.today().isoformat()}
 
         anchor, anchor_course = min(plan.courses, key=lambda pair: ROLES.index(pair[0].role))
         label = anchor_course.code
@@ -433,7 +463,7 @@ def _setup(plan: SetupPlan) -> tuple[Path, str]:
                                  updated=today, quick=True)
                 _first_commit(folder, today, plan.quick, mirror, plan.creates_mirror(spec))
             if existing:
-                _publish_sections(project, destination)
+                _publish_courses(project, destination, updated_status)
             else:
                 if any(p.name.casefold() == destination.name.casefold() for p in lane.iterdir()):
                     raise ValueError(f"A folder named {destination.name} already exists. Its contents were preserved.")
@@ -448,20 +478,22 @@ def _setup(plan: SetupPlan) -> tuple[Path, str]:
             refresh_overview(root)
         except (OSError, ValueError) as exc:
             raise ValueError(f"The course setup is at {destination}. The overview could not be refreshed. {exc}") from exc
-        return destination, "Added section mirrors to" if existing else "Created"
+        return destination, "Added course folders to" if existing else "Created"
 
 
-def _publish_sections(staging: Path, project: Path) -> None:
+def _publish_courses(staging: Path, project: Path, status: dict | None) -> None:
     folders = list(staging.iterdir())
     occupied = {path.name.casefold() for path in project.iterdir()}
     if any(folder.name.casefold() in occupied for folder in folders):
-        raise ValueError("A section folder name is already in use. Its contents were preserved.")
+        raise ValueError("A course folder name is already in use. Its contents were preserved.")
     moved = []
     try:
         for folder in folders:
             folder.rename(project / folder.name)
             moved.append(folder)
-    except OSError:
+        if status is not None:
+            replace_status(project, status)
+    except (OSError, ValueError):
         for folder in reversed(moved):
             (project / folder.name).rename(folder)
         raise

@@ -220,6 +220,35 @@ def test_flatten_uses_local_main_and_disables_sending_to_source(tmp_path, monkey
     ]
 
 
+def test_flatten_freezes_a_pilot_and_installs_only_its_approved_revision(tmp_path):
+    from _project_layout import read_status, replace_status, write_status
+
+    src = _toolkit(tmp_path, {"FORK.md": "Admin fork", "tool.py": "pilot version",
+                             "lib/tools/grade_guardian.py": "# Stand-in for the installed hook target\n"})
+    project = tmp_path / "Projects" / "Test project"
+    course = project / "Math Dev (42)"
+    course.mkdir(parents=True)
+    _git(course, "init", "-q")
+    (course / ".env").write_text("CANVAS_COURSE_ID=42\n", encoding="utf-8")
+    write_status(project, title="Test project", version="2.30.0", updated="2026-08-14", quick=False,
+                 courses=[{"id": 42, "role": "dev", "name": "Math", "term": None}])
+    base_args = ["--course-root", str(course), "--remote", str(src), "--apply", "--no-token-check"]
+    assert cf.main(base_args) == 0
+    status, _ = read_status(project)
+    replace_status(project, {**status, "stage": "pilot"})
+    first = cf._git(course / cf.CLONE_DIR, "rev-parse", "HEAD").strip()
+    (src / "tool.py").write_text("approved pilot fix", encoding="utf-8")
+    _git(src, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "Pilot fix")
+    revision = cf._git(src, "rev-parse", "HEAD").strip()
+    assert cf.main([*base_args, "--pull"]) == 2
+    assert cf.main([*base_args, "--pull", "--pilot-fix", "Pilot fix", "--pilot-revision", first]) == 2
+    assert cf._git(course / cf.CLONE_DIR, "rev-parse", "HEAD").strip() == first
+    assert (course / "tool.py").read_text(encoding="utf-8") == "pilot version"
+    assert cf.main([*base_args, "--pull", "--pilot-fix", "Pilot fix", "--pilot-revision", revision]) == 0
+    assert cf._git(course / cf.CLONE_DIR, "rev-parse", "HEAD").strip() == revision
+    assert (course / "tool.py").read_text(encoding="utf-8") == "approved pilot fix"
+
+
 def test_flatten_refuses_a_network_source_before_updating(tmp_path, capsys):
     src = _toolkit(tmp_path, {"FORK.md": "Admin fork"})
     root = tmp_path / "course"

@@ -11,7 +11,7 @@ import canvas_sync
 import cb_flatten
 import project_setup
 import project_status
-from _project_layout import locate_course, read_status
+from _project_layout import locate_course, read_status, replace_status
 
 
 def git(root, *args):
@@ -224,6 +224,25 @@ def test_canvas_failure_leaves_no_partial_project_or_overview(workspace, capsys)
     assert list((root / "Projects").iterdir()) == []
     assert not list(root.glob(".project-setup-*"))
     assert saved.read_text(encoding="utf-8") == "Previous overview\n"
+
+
+def test_pilot_preparation_adds_one_blueprint_without_reinitializing_dev(workspace, capsys):
+    root, pulls, _ = workspace
+    args = ["project", "Redesign", "--course", "42:dev", "--brief", "Keep the project brief.",
+            "--workspace", str(root)]
+    assert _confirm(args, capsys) == 0
+    holder = root / "Projects/MATH 101 Redesign"
+    status, _ = read_status(holder)
+    replace_status(holder, {**status, "stage": "pilot-prep"})
+    initial = git(holder / "MATH 101 Dev (42)", "rev-parse", "HEAD")
+    assert _confirm([*args, "--course", "43:blueprint", "--course", "44:section"], capsys) == 0
+    assert pulls == ["42", "43"]
+    assert git(holder / "MATH 101 Dev (42)", "rev-parse", "HEAD") == initial
+    check_repo(holder / "MATH 101 Blueprint Fall 2027 (43)", "43")
+    status, body = read_status(holder)
+    assert status["stage"] == "pilot-prep"
+    assert [course["role"] for course in status["courses"]] == ["dev", "blueprint", "section"]
+    assert "Keep the project brief." in body
 
 
 def test_duplicate_quick_folder_is_not_replaced(workspace, capsys):

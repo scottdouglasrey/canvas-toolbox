@@ -1013,6 +1013,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="git pull the hidden clone first, then re-sync")
     ap.add_argument("--apply", action="store_true", help="write (else dry-run)")
     ap.add_argument("--no-token-check", action="store_true", help="skip the Canvas credential check")
+    ap.add_argument("--pilot-fix", metavar="REASON", help="specific toolbox fix approved for this pilot course")
+    ap.add_argument("--pilot-revision", metavar="COMMIT", help="exact local toolbox revision approved for the fix")
     ap.add_argument(
         "--approve", action="append", default=[], metavar="PACKAGE_ID",
         help="No longer needed (#413): an update lists what's new for the agent to "
@@ -1036,8 +1038,32 @@ def main(argv: list[str] | None = None) -> int:
              "first; this flag records their yes.",
     )
     args = ap.parse_args(argv)
-
     root = args.course_root.resolve()
+    from _project_layout import PROJECTS, project_status, workspace_lock, workspace_path
+
+    if args.apply and root.parent.parent.name == PROJECTS:
+        try:
+            with workspace_lock(workspace_path(root.parent.parent.parent)):
+                _, status = project_status(root)
+                if status["stage"] == "pilot":
+                    reason = (args.pilot_fix or "").strip()
+                    if (not args.pull or not reason or not re.fullmatch(r"[0-9a-f]{40,64}", args.pilot_revision or "")
+                            or not (root / CLONE_DIR / ".git").is_dir()):
+                        raise ValueError("The pilot toolbox is frozen. A named fix and exact toolbox revision "
+                                         "must be explicitly approved for this course.")
+                elif args.pilot_fix or args.pilot_revision:
+                    raise ValueError("The pilot fix options apply only to an active pilot.")
+                return _install(args, root)
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            print(f"Could not update the project toolbox. {exc}", file=sys.stderr)
+            return 2
+    if args.pilot_fix or args.pilot_revision:
+        print("Apply pilot fix options from an active pilot course folder.", file=sys.stderr)
+        return 2
+    return _install(args, root)
+
+
+def _install(args: argparse.Namespace, root: Path) -> int:
     clone = root / CLONE_DIR
 
     if (clone / ".git").exists():
@@ -1051,6 +1077,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         source = local_toolkit_source(root, args.remote, args.pull)
+        if args.pilot_revision and _git(source, "rev-parse", "refs/heads/main").strip() != args.pilot_revision:
+            raise ValueError("The approved pilot revision does not match local toolbox main.")
         status = ensure_clone(root, str(source), args.apply)
     except (ValueError, subprocess.CalledProcessError) as exc:
         print(f"Could not install the local toolbox. {exc}", file=sys.stderr)
@@ -1070,11 +1098,23 @@ def main(argv: list[str] | None = None) -> int:
         print(f"pulling {CLONE_DIR}/ …")
         if args.apply:
             try:
+                prefix = ["git", "-C", str(clone)]
+                git_env = {**os.environ, "GIT_ALLOW_PROTOCOL": "file"}
+                if args.pilot_revision:
+                    subprocess.run([*prefix, "fetch", "--no-tags", "origin", args.pilot_revision],
+                                   capture_output=True, text=True, check=True, env=git_env)
+                    command = [*prefix, "merge", "--ff-only", args.pilot_revision]
+                else:
+                    command = [*prefix, "pull", "--ff-only", "origin", "main"]
                 pull = subprocess.run(
-                    ["git", "-C", str(clone), "pull", "--ff-only", "origin", "main"],
+                    command,
                     capture_output=True, text=True, check=True,
-                    env={**os.environ, "GIT_ALLOW_PROTOCOL": "file"},
+                    env=git_env,
                 )
+                if args.pilot_revision and _git(clone, "rev-parse", "HEAD").strip() != args.pilot_revision:
+                    raise ValueError("The toolbox could not install the exact approved pilot revision.")
+                if args.pilot_fix:
+                    print(f"Applying approved pilot fix: {' '.join(args.pilot_fix.split())}")
                 out = pull.stdout
             except subprocess.CalledProcessError as e:
                 hint = explain_pull_failure(e.stderr or "")

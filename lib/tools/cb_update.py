@@ -752,6 +752,8 @@ def main() -> int:
     ap.add_argument("--no-token-check", action="store_true",
                     help="skip the read-only GET /users/self that verifies the Canvas "
                          "token still works (the only network call cb_update makes).")
+    ap.add_argument("--pilot-fix", metavar="REASON", help="specific toolbox fix approved for this pilot course")
+    ap.add_argument("--pilot-revision", metavar="COMMIT", help="exact local toolbox revision approved for the fix")
     args = ap.parse_args()
 
     course_root, is_subdir = detect_course_context()
@@ -780,11 +782,30 @@ def main() -> int:
             argv.append("--tighten-grading")
         if args.no_token_check:
             argv.append("--no-token-check")
+        if args.pilot_fix:
+            argv.extend(("--pilot-fix", args.pilot_fix))
+        if args.pilot_revision:
+            argv.extend(("--pilot-revision", args.pilot_revision))
         old_argv, sys.argv = sys.argv, [sys.argv[0], *argv]
         try:
             return _cb_flatten.main()
         finally:
             sys.argv = old_argv
+    if args.apply and course_root.parent.parent.name == "Projects":
+        try:
+            from _project_layout import project_status
+
+            if project_status(course_root)[1]["stage"] == "pilot":
+                raise ValueError("A pilot toolbox is frozen. Approved fixes use the course's flat install.")
+        except ImportError:
+            print("Use the installed toolbox to update a project course folder.", file=sys.stderr)
+            return 2
+        except (OSError, ValueError) as exc:
+            print(f"Could not update the project toolbox. {exc}", file=sys.stderr)
+            return 2
+    if args.pilot_fix or args.pilot_revision:
+        print("Apply pilot fix options with the course's flat install.", file=sys.stderr)
+        return 2
     if not is_subdir:
         print("Standalone canvas-toolbox — skills already live at .claude/skills/; "
               "nothing to re-init. cb_update is for course folders.")

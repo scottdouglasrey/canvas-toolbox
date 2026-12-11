@@ -181,3 +181,30 @@ def locate_course(path: Path) -> tuple[Path, Path]:
     if not record or identifier not in {str(c["id"]) for c in record[0]["courses"]}:
         raise ValueError("The project's README does not list this Canvas course.")
     return holder / "README.md", holder / "CHANGES.md"
+
+
+def project_status(folder: Path) -> tuple[Path, dict] | None:
+    """Return the active workspace project for an immediate course folder."""
+    project = folder.parent
+    if project.parent.name != PROJECTS:
+        return None
+    readme, _ = locate_course(folder)
+    status, _ = read_status(readme.parent)
+    return project, status
+
+
+def replace_status(project: Path, status: dict) -> None:
+    """Replace YAML front matter and preserve the README body byte for byte."""
+    readme = project / "README.md"
+    if readme.is_symlink() or not readme.is_file():
+        raise ValueError("The project needs its own README.")
+    lines = readme.read_bytes().splitlines(keepends=True)
+    end = next((i for i, line in enumerate(lines[1:], 1) if line.rstrip(b"\r\n") == b"---"), None)
+    if not lines or lines[0].rstrip(b"\r\n") != b"---" or end is None:
+        raise ValueError("The project needs a valid README status block.")
+    header = yaml.safe_dump(status, sort_keys=False, allow_unicode=True)
+    with TemporaryDirectory(dir=project) as staging:
+        replacement = Path(staging) / readme.name
+        replacement.write_bytes(f"---\n{header}---\n".encode() + b"".join(lines[end + 1:]))
+        replacement.chmod(readme.stat().st_mode & 0o777)
+        replacement.replace(readme)

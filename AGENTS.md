@@ -256,6 +256,7 @@ ID and follow the existing course check.
   the user approves a named fix. After an approved update to the Dev course and
   semester Blueprint, compare them. Flag changes that affect past due dates,
   graded work with submissions or attempts, or content students can see.
+  [Project stages skill](skills/project-stages/SKILL.md) · [Pilot changes skill](skills/pilot-changes/SKILL.md) · [Weekly pilot feedback skill](skills/pilot-meeting/SKILL.md)
 - Check the scope of the mirror before editing. New Quizzes can have read-only
   stimulus and item-bank items. Files and images need separate handling. External
   tool settings, account outcomes, and some course settings have partial or no

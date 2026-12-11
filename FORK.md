@@ -41,6 +41,15 @@ by item title and type. For attached sections it uses Canvas's copy links and
 latest completed import history to distinguish reported skips from possible
 section edits.
 
+The [project stages skill](skills/project-stages/SKILL.md) checks exit
+criteria, records local milestones, and refreshes the project overview. The
+[pilot changes skill](skills/pilot-changes/SKILL.md) carries a reviewed Dev edit
+into the separate Blueprint mirror and uses each course's own writer. It
+previews affected sections, past due dates, whether students have submitted
+work, and which items are published.
+The [pilot meeting skill](skills/pilot-meeting/SKILL.md) records de-identified
+feedback on the improvement board with the pilot week and timing.
+
 To bring in upstream changes, fetch `upstream`, review `CHANGELOG.md` since the
 version above, and merge on a local feature branch. Record the new upstream
 version here, run the test suite, then merge to local `main` after it passes.
@@ -53,20 +62,20 @@ change.
 
 | File | Reason |
 | --- | --- |
-| `AGENTS.md` | Add the marked admin fork rules and route token renewal, reconciliation, project setup, Quick Changes, change reports, and course comparison to their skills. |
+| `AGENTS.md` | Add the marked admin fork rules and route token renewal, reconciliation, projects, Quick Changes, reports, course comparison, and pilot work to their skills. |
 | `knowledge/glossary.md` | Define the admin fork's reconciliation and project vocabulary. |
-| `skills/course-build/SKILL.md` and its generated copies | Direct ongoing course edits to the reconciliation workflow. |
-| `agent-packages/course-design/manifest.yaml`, `agent-packages/registry.yaml`, `agent-packages/CATALOG.md` | Include reconciliation, project setup, Quick Changes, change reports, and course comparison in the course design package. |
+| `skills/course-build/SKILL.md` and its generated copies | Direct ongoing course edits to reconciliation and pilot work to the pilot rules. |
+| `agent-packages/course-design/manifest.yaml`, `agent-packages/registry.yaml`, `agent-packages/CATALOG.md` | Include the admin fork's reconciliation, project, Quick Changes, report, comparison, and pilot workflows in the course design package. |
 | `lib/tools/cb_enter_token.py` | Require owner-only permissions before the editor fallback opens the token file and remind users to set an expiration date. |
 | `lib/tools/cb_init.py` | Add flat installation into a specified course folder using the local checkout. |
-| `lib/tools/cb_flatten.py` | Clone and update the local fork's `main`, ignore course settings and Canvas metadata, and create a course-ID-only settings stub. |
-| `lib/tools/cb_update.py` | Route flat updates through the local-source installer and honor the optional Canvas token check setting. |
-| `lib/tools/canvas_sync.py` | Compare against an isolated Canvas refresh before sending course content. Targeted updates wait only on relevant conflicts. A reviewed, writable local copy can replace Canvas's version even when its earlier baseline is missing. Share complete, term-aware reads with new-course setup. Log confirmed updates separately from attempts, including course-level updates. |
-| `lib/tools/canvas_course_guard.py` | Refuse course-content writes to confirmed Blueprint children even with `--allow-enrolled`. One-student interventions and incomplete course checks follow upstream behavior. |
+| `lib/tools/cb_flatten.py` | Install from local `main`, keep course settings local, and enforce the pilot toolbox freeze unless the user approves a named fix at a specific revision. |
+| `lib/tools/cb_update.py` | Route flat updates through the local-source installer, including approved pilot fixes, and honor the optional Canvas token check setting. |
+| `lib/tools/canvas_sync.py` | Reconcile before sending course content, scope targeted conflicts, support reviewed overwrites, and check mirror equality for project milestones. Share complete reads with project setup and distinguish confirmed Canvas updates in the log. |
+| `lib/tools/canvas_course_guard.py` | Refuse course-content writes to confirmed Blueprint children and require each pilot Canvas write to use the target course's own folder. One-student interventions and incomplete course checks follow upstream behavior. |
 | `lib/tests/test_accommodation_guard.py` | Verify that an allowed one-student intervention names the Blueprint child course in its advisory. |
 | `lib/tests/test_cb_flatten.py` | Verify local installation, local updates and refusal of network sources. |
 | `lib/tests/test_canvas_course_guard.py` | Cover the fork's refusal of course-content writes to confirmed Blueprint children and upstream's handling of incomplete Blueprint checks. |
-| `lib/tests/test_canvas_retry.py`, `lib/tests/test_update_flag.py`, `lib/tests/test_tools_declare_write_flags_585.py`, `lib/tests/data/canvas_writer_other_flags_585.txt` | Keep the retry and write-gate checks in step with reconciliation and verify that the Canvas log distinguishes successful updates from attempts. |
+| `lib/tests/test_canvas_retry.py`, `lib/tests/test_update_flag.py`, `lib/tests/test_tools_declare_write_flags_585.py`, `lib/tests/data/canvas_writer_other_flags_585.txt` | Keep the retry and write-gate checks in step with reconciliation, including the read-only milestone check, and distinguish successful updates from attempts in the log. |
 | `lib/tests/test_retired_glossary_words.py` | Recognize the prescribed `Canvas Course Repos` folder name in the vocabulary check. |
 | `lib/tests/test_cb_enter_token.py` | Verify that the editor fallback stops when the token file cannot be made owner-only. |
 | `pyproject.toml`, `uv.lock`, `plugin.json` | Record the local release version. |
