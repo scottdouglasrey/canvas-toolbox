@@ -149,6 +149,8 @@ def check_repo(folder, identifier):
     assert git(folder, "remote") == ""
     assert git(folder, "log", "-1", "--format=%s").startswith("Initial pull from Canvas, ")
     tracked = set(git(folder, "ls-files").splitlines())
+    assert ".codex/rules/canvas-toolbox-asks.rules" in tracked
+    assert "canvas_sync.py" in (folder / ".codex/rules/canvas-toolbox-asks.rules").read_text()
     assert {".gitignore", "course/syllabus.html", "course/week-1/welcome.html", "course_src/week-1/welcome.md"} <= tracked
     assert not any(path.startswith((".canvas", ".env", "grading/", "lib/tools/")) for path in tracked)
     assert set(git(folder, "check-ignore", ".env", "grading/local.csv", ".canvas/index.json").splitlines()) == {

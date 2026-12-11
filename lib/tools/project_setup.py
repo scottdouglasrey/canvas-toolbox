@@ -355,6 +355,10 @@ def _first_commit(folder: Path, today: str, quick: bool, mirror: set[str], pulle
         _safe_paths(mirror)
     files = [".gitignore", *sorted(mirror)]
     files.extend(name for name in ("AGENTS.md", "GLOSSARY-MAP.md", "pyproject.toml") if (folder / name).is_file())
+    # Keep the generated Codex prompt rules with the course's initial safeguards.
+    codex_asks = ".codex/rules/canvas-toolbox-asks.rules"
+    if (folder / codex_asks).is_file():
+        files.append(codex_asks)
     if quick:
         files.extend(("README.md", "CHANGES.md"))
     _git(folder, "add", "-f", "--", *files)
