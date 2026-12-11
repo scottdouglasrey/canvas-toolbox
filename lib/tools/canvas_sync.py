@@ -2511,6 +2511,19 @@ def _push_discussion(filepath: Path, meta: dict) -> bool:
     return True
 
 
+def _matches_update_target(path: str, kind: str, target: str | None) -> bool:
+    if not target:
+        return True
+    selected = Path(target)
+    if selected.parts[:1] == ("course",) and selected.suffix in {".html", ".json"}:
+        return Path(path) == selected
+    if kind in {"homepage", "syllabus"}:
+        return kind in target
+    if kind == "course":
+        return "_course" in target or target == "course"
+    return target in path
+
+
 def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None,
              reviewed: dict | None = None):
     """Update Canvas with changed local files. Optionally filter to a module folder.
@@ -2519,6 +2532,7 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None,
     alone unless named in `overwrite` (#646)."""
     _check_env()
     overwrite = overwrite or []
+    approved_paths = reviewed or {}
     used: set = set()  # --overwrite paths that matched an item
     # Not tried: changed in Canvas / Canvas couldn't be checked; and sent unchecked.
     run: dict = {"changed": [], "not_checked": [], "unchecked": []}
@@ -2534,13 +2548,14 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None,
 
     # Check homepage separately — tracked under index["homepage"], not index["files"]
     homepage_meta = index.get("homepage")
-    if homepage_meta and (not target or "homepage" in target):
+    if homepage_meta and _matches_update_target(homepage_meta["filepath"], "homepage", target):
         homepage_path = Path(homepage_meta["filepath"])
         if homepage_path.exists():
             current_hash = _file_hash(homepage_path)
-            if current_hash != homepage_meta.get("hash"):
+            send_homepage = current_hash != homepage_meta.get("hash") or str(homepage_path) in approved_paths
+            if send_homepage:
                 print(f"  [Homepage] {homepage_path}")
-            if current_hash != homepage_meta.get("hash") and not _left_alone(
+            if send_homepage and not _left_alone(
                     str(homepage_path), "homepage", homepage_meta, overwrite, used, run, reviewed):
                 body = homepage_path.read_text(encoding="utf-8")
                 page_url = homepage_meta.get("page_url", "front-page")
@@ -2568,11 +2583,13 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None,
 
     # Check _course.json — late_policy and other course-level settings
     course_path = COURSE_DIR / "_course.json"
-    if course_path.exists() and (not target or "_course" in target or "course" == target):
+    if course_path.exists() and _matches_update_target(str(course_path), "course", target):
         course_hash = _course_pushable_hash(course_path)  # what push round-trips (#182)
         stored_hash = index.get("course_hash")
         version = {"canvas_hash": index.get("course_canvas_hash")}
-        if course_hash != stored_hash and ("course_canvas_hash" not in index or not _left_alone(
+        approved_course = str(course_path) in approved_paths
+        check_course_version = "course_canvas_hash" in index or approved_course
+        if (course_hash != stored_hash or approved_course) and (not check_course_version or not _left_alone(
                 str(course_path), "course_settings", version, overwrite, used, run, reviewed)):
             print(f"  [Course] {course_path}")
             data = json.loads(course_path.read_text(encoding="utf-8"))
@@ -2607,7 +2624,7 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None,
                 index["course_hash"] = course_hash
                 index["course"] = data
                 index.setdefault("mirror_hashes", {})[str(course_path)] = _file_hash(course_path)
-                if "course_canvas_hash" in index:
+                if check_course_version:
                     _record_canvas_version("course_settings", version)
                     index["course_canvas_hash"] = version.get("canvas_hash")
                 pushed_course_level.append("Course")
@@ -2618,13 +2635,14 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None,
 
     # Check syllabus separately — it's tracked under index["syllabus"], not index["files"]
     syllabus_meta = index.get("syllabus")
-    if syllabus_meta and (not target or "syllabus" in target):
+    if syllabus_meta and _matches_update_target(syllabus_meta["filepath"], "syllabus", target):
         syllabus_path = Path(syllabus_meta["filepath"])
         if syllabus_path.exists():
             current_hash = _file_hash(syllabus_path)
-            if current_hash != syllabus_meta.get("hash"):
+            send_syllabus = current_hash != syllabus_meta.get("hash") or str(syllabus_path) in approved_paths
+            if send_syllabus:
                 print(f"  [Syllabus] {syllabus_path}")
-            if current_hash != syllabus_meta.get("hash") and not _left_alone(
+            if send_syllabus and not _left_alone(
                     str(syllabus_path), "syllabus", syllabus_meta, overwrite, used, run, reviewed):
                 body = syllabus_path.read_text(encoding="utf-8")
                 url = f"{CANVAS_BASE_URL}/api/v1/courses/{CANVAS_COURSE_ID}"
@@ -2650,7 +2668,7 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None,
     for filepath_str, meta in files.items():
         path = Path(filepath_str)
         # Filter to target module if specified
-        if target and target not in filepath_str:
+        if not _matches_update_target(filepath_str, meta.get("type"), target):
             continue
         if not path.exists():
             continue
@@ -2661,7 +2679,7 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None,
             and Path(meta["settings_path"]).exists()
             and _file_hash(Path(meta["settings_path"])) != meta.get("sidecar_hash")
         )
-        if current_hash != meta.get("hash") or sidecar_changed:
+        if current_hash != meta.get("hash") or sidecar_changed or filepath_str in approved_paths:
             push_candidates[filepath_str] = (path, meta)
 
     if not push_candidates:

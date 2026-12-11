@@ -35,7 +35,7 @@ change.
 | `lib/tools/cb_init.py` | Add flat installation into a specified course folder using the local checkout. |
 | `lib/tools/cb_flatten.py` | Clone and update the local fork's `main`, ignore course settings and Canvas metadata, and create a course-ID-only settings stub. |
 | `lib/tools/cb_update.py` | Route flat updates through the local-source installer and honor the optional Canvas token check setting. |
-| `lib/tools/canvas_sync.py` | Compare against an isolated Canvas refresh and run reconciliation before updating course content. |
+| `lib/tools/canvas_sync.py` | Compare against an isolated Canvas refresh before sending course content. Targeted updates wait only on relevant conflicts. A reviewed, writable local copy can replace Canvas's version even when its earlier baseline is missing. |
 | `lib/tools/canvas_course_guard.py` | Refuse course-content writes to confirmed Blueprint children even with `--allow-enrolled`. One-student interventions and incomplete course checks follow upstream behavior. |
 | `lib/tests/test_accommodation_guard.py` | Verify that an allowed one-student intervention names the Blueprint child course in its advisory. |
 | `lib/tests/test_cb_flatten.py` | Verify local installation, local updates and refusal of network sources. |

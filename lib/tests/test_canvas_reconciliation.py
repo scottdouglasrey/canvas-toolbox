@@ -78,6 +78,13 @@ def page(name):
     return Path(f"course/week-1/{name}.html")
 
 
+def forget_canvas_baseline(path):
+    index = sync._load_index()
+    index["files"][str(path)].pop("canvas_hash")
+    index["mirror_hashes"].pop(str(path))
+    sync._save_index(index)
+
+
 def test_classification_conflict_report_and_separate_canvas_commit(course, capsys):
     pages, writes, _ = course
     pages["alpha"] = "<p>Edited in Canvas</p>"
@@ -125,11 +132,123 @@ def test_update_runs_reconciliation_before_any_canvas_write(course, flag):
     assert pages["gamma"] == "<p>Keep this local version</p>"
 
 
-def test_an_explicit_canvas_choice_refreshes_only_the_named_conflict(course):
+@pytest.mark.parametrize("target", ["course/week-1/beta.html", "week-1"])
+@pytest.mark.parametrize("unknown", [False, True])
+def test_scoped_update_reports_unrelated_conflicts_without_blocking(course, monkeypatch, capsys, target, unknown):
+    pages, writes, _ = course
+    original_http = sync._http
+
+    def two_modules(method, url, **kwargs):
+        response = original_http(method, url, **kwargs)
+        if method == "GET" and url.endswith("/modules"):
+            first = response.data[0]["items"]
+            second = [item for item in first if item["page_url"] == "gamma"]
+            response.data[0]["items"] = [item for item in first if item not in second]
+            response.data.append({"id": 8, "name": "Week 2", "items": second})
+        return response
+
+    monkeypatch.setattr(sync, "_http", two_modules)
+    assert sync.main(["--pull"]) is None
+    gamma = Path("course/week-2/gamma.html")
+    gamma.write_text("<p>Local version of gamma</p>", encoding="utf-8")
+    pages["gamma"] = "<p>Canvas version of gamma</p>"
+    if unknown:
+        forget_canvas_baseline(gamma)
+    page("beta").write_text("<p>Send only beta</p>", encoding="utf-8")
+    capsys.readouterr()
+
+    assert sync.main(["--update", target]) is None
+    expected = "Needs review" if unknown else "Changed in both"
+    assert f"{expected} (1)\n  {gamma}" in capsys.readouterr().out
+    assert gamma.read_text(encoding="utf-8") == "<p>Local version of gamma</p>"
+    assert writes == ["/courses/42/pages/beta"]
+
+
+@pytest.mark.parametrize("unknown", [False, True])
+def test_scoped_update_still_refuses_a_conflict_on_its_target(course, unknown):
+    pages, writes, _ = course
+    page("alpha").write_text("<p>Local draft</p>", encoding="utf-8")
+    pages["alpha"] = "<p>Canvas edit</p>"
+    if unknown:
+        forget_canvas_baseline(page("alpha"))
+
+    assert sync.main(["--update", str(page("alpha"))]) == 2
+    assert not writes
+
+
+def test_scoped_update_still_refuses_a_conflict_on_a_linked_copy(course, monkeypatch, capsys):
+    _, writes, _ = course
+    original_http = sync._http
+
+    def linked_page(method, url, **kwargs):
+        response = original_http(method, url, **kwargs)
+        if method == "GET" and url.endswith("/modules"):
+            response.data.append({"id": 8, "name": "Week 2", "items": [
+                {"id": 20, "content_id": 1, "type": "Page", "page_url": "alpha", "title": "alpha"},
+            ]})
+        return response
+
+    monkeypatch.setattr(sync, "_http", linked_page)
+    assert sync.main(["--pull"]) is None
+    alias = Path("course/week-2/alpha.html")
+    alias.write_text("<p>Unresolved linked draft</p>", encoding="utf-8")
+    forget_canvas_baseline(alias)
+    page("alpha").write_text("<p>Targeted local draft</p>", encoding="utf-8")
+    capsys.readouterr()
+
+    assert sync.main(["--update", str(page("alpha"))]) == 2
+    assert f"Needs a decision before this update: {alias}" in capsys.readouterr().out
+    assert not writes
+
+
+def test_reviewed_missing_baseline_can_send_an_unchanged_local_file(course, capsys):
+    pages, writes, _ = course
+    original = page("alpha").read_text(encoding="utf-8")
+    pages["alpha"] = "<p>Different Canvas copy</p>"
+    forget_canvas_baseline(page("alpha"))
+
+    assert sync.main(["--reconcile"]) == 0
+    assert f"Needs review (1)\n  {page('alpha')}" in capsys.readouterr().out
+    assert sync.main(["--update"]) == 2
+    assert not writes
+    assert sync.main(["--update", str(page("alpha")), "--overwrite", str(page("alpha"))]) is None
+    assert writes == ["/courses/42/pages/alpha"]
+    assert pages["alpha"] == original
+    assert sync._load_index()["files"][str(page("alpha"))]["canvas_hash"] == sync._text_hash(original)
+
+
+def test_missing_baseline_for_read_only_metadata_explains_refusal(course, monkeypatch, capsys):
+    _, writes, _ = course
+    path = Path("course/week-1/_module.json")
+    module = json.loads(path.read_text(encoding="utf-8"))
+    module["position"] = 2
+    path.write_text(json.dumps(module), encoding="utf-8")
+    index = sync._load_index()
+    index["mirror_hashes"].pop(str(path))
+    sync._save_index(index)
+    original_http = sync._http
+
+    def moved_module(method, url, **kwargs):
+        response = original_http(method, url, **kwargs)
+        if method == "GET" and url.endswith("/modules"):
+            response.data[0]["position"] = 3
+        return response
+
+    monkeypatch.setattr(sync, "_http", moved_module)
+    assert sync.main(["--reconcile"]) == 0
+    assert sync.main(["--update", str(path), "--overwrite", str(path)]) == 2
+    assert "cannot send it to Canvas" in capsys.readouterr().out
+    assert not writes
+
+
+@pytest.mark.parametrize("unknown", [False, True])
+def test_an_explicit_canvas_choice_refreshes_only_the_named_conflict(course, unknown):
     pages, writes, _ = course
     for name in ("alpha", "beta"):
         page(name).write_text(f"<p>Local {name}</p>", encoding="utf-8")
         pages[name] = f"<p>Canvas {name}</p>"
+    if unknown:
+        forget_canvas_baseline(page("alpha"))
 
     assert sync.main(["--reconcile"]) == 0
     assert sync.main(["--reconcile", "--refresh-local", "--accept-canvas", str(page("alpha"))]) == 0

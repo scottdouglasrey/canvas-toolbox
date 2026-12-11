@@ -347,34 +347,105 @@ def _record(sync, index: dict, fresh: dict, chosen: list[Change], changes: list[
     sync._save_index(index)
 
 
-def _can_send_local(sync, index: dict, change: Change, target: str | None) -> bool:
-    old, new, path = change.old, change.new, change.path
-    if not old or not new or old.path != new.path or change.local[path] is None:
-        return False
-    if old.kind == "course":
-        in_scope = not target or "_course" in target or target == "course"
-        return in_scope and sync._course_pushable_hash(Path(path)) != index.get("course_hash")
-    if old.kind in ("homepage", "syllabus"):
-        in_scope = not target or old.kind in target
+def _canvas_key(item: Item | None) -> tuple[str, str] | None:
+    if item is None:
+        return None
+    if item.kind in {"Page", "homepage"}:
+        kind, pointer = "Page", item.meta.get("page_url")
+    elif item.kind in {"course", "syllabus"}:
+        kind, pointer = item.kind, item.path
     else:
-        in_scope = old.kind in sync._VERSION_CHECKED and (not target or target in path)
-    side = old.meta.get("settings_path")
-    side_changed = side and change.local[side] is not None and (
-        _hash(change.local[side]) != old.meta.get("sidecar_hash"))
-    return in_scope and (_hash(change.local[path]) != old.meta.get("hash") or side_changed)
+        kind = "Assignment" if item.kind == "NewQuiz" else item.kind
+        pointer = item.meta.get("canvas_id")
+    return (kind, str(pointer)) if pointer else None
 
 
-def _check_linked_items(sync, index: dict, candidates: list[Change], target: str | None) -> None:
+def _locally_changed_payload(sync, index: dict, change: Change) -> bool:
+    item = change.old
+    if item is None or change.local[item.path] is None:
+        return False
+    if item.kind == "course":
+        return sync._course_pushable_hash(Path(item.path)) != index.get("course_hash")
+    if item.kind not in (*sync._VERSION_CHECKED, "homepage", "syllabus"):
+        return False
+    side = change.local.get(item.meta.get("settings_path"))
+    return (_hash(change.local[item.path]) != item.meta.get("hash") or
+            (side is not None and _hash(side) != item.meta.get("sidecar_hash")))
+
+
+def _in_update_scope(sync, change: Change, target: str | None) -> bool:
+    item = change.old or change.new
+    return sync._matches_update_target(item.path, item.kind, target)
+
+
+def _target_conflicts(sync, changes: list[Change], conflicts: list[Change],
+                      pending: list[Change], target: str | None, overwrite: set[str]) -> list[Change]:
+    if not target:
+        return conflicts
+    selected = pending + [c for c in changes if c.path in overwrite and _in_update_scope(sync, c, target)]
+    selected_paths = {c.path for c in selected}
+    linked = {_canvas_key(item) for c in selected for item in (c.old, c.new)} - {None}
+    return [c for c in conflicts if c.path in selected_paths or
+            _canvas_key(c.old) in linked or _canvas_key(c.new) in linked]
+
+
+def _overwrite_blocker(sync, fresh: dict, change: Change, target: str | None) -> str | None:
+    old, new, path = change.old, change.new, change.path
+    if not _in_update_scope(sync, change, target):
+        return "this linked file is outside the selected target"
+    item = old or new
+    if item.kind not in (*sync._VERSION_CHECKED, "homepage", "syllabus", "course"):
+        return "the toolbox can refresh this type of metadata but cannot send it to Canvas"
+    if not old or not new or old.path != new.path or old.kind != new.kind:
+        return "Canvas added, removed, or moved this item, so the original local path cannot be sent safely"
+    if _canvas_key(old) is None or _canvas_key(old) != _canvas_key(new):
+        return "the local and Canvas files do not identify the same Canvas item"
+    local, canvas = change.local[path], change.canvas[path]
+    if local is None or canvas is None:
+        return "one of the two versions has no sendable file"
+    try:
+        if old.kind == "course":
+            if sync._course_pushable_hash(Path(path)) == fresh["course_hash"]:
+                return "the course settings this command can send already match Canvas"
+            return None
+        if old.kind == "NewQuiz":
+            dates = ("due_at", "lock_at", "unlock_at")
+            local_quiz, canvas_quiz = json.loads(local), json.loads(canvas)
+            dates_changed = any(local_quiz.get(key) != canvas_quiz.get(key) for key in dates)
+            side_path = old.meta.get("settings_path")
+            if side_path and sync.newquiz_write_enabled():
+                ours, theirs = change.local.get(side_path), change.canvas.get(side_path)
+                if ours is None or theirs is None:
+                    return "one of the New Quiz question files is missing, so its questions cannot be checked"
+                local_questions, canvas_questions = json.loads(ours), json.loads(theirs)
+                for questions in (local_questions, canvas_questions):
+                    if (not isinstance(questions, dict) or not isinstance(questions.get("settings"), dict)
+                            or not isinstance(questions.get("items"), list)):
+                        return "the New Quiz question data cannot be read safely"
+                if local_questions != canvas_questions:
+                    return None
+            if not dates_changed:
+                return "the editable New Quiz content and dates already match Canvas or content updates are disabled"
+            return None
+        if old.kind in {"Assignment", "Discussion", "Quiz"}:
+            local_data, canvas_data = json.loads(local), json.loads(canvas)
+            if not isinstance(local_data, dict):
+                return "the local file does not contain a valid Canvas item"
+            if old.kind == "Quiz" and local_data.get("assignment_id") != canvas_data.get("assignment_id"):
+                return "the linked assignment ID differs between the local and Canvas quiz"
+    except (ValueError, AttributeError):
+        return "the local or Canvas data is unreadable"
+    if local == canvas:
+        return "the Canvas-ready file already matches Canvas. Build any local Markdown edits before sending"
+    return None
+
+
+def _check_linked_items(candidates: list[Change]) -> None:
     versions = {}
     for change in candidates:
-        if not _can_send_local(sync, index, change, target):
-            continue
         item = change.old
-        if item.kind in {"Page", "homepage"}:
-            key = ("Page", item.meta.get("page_url"))
-        else:
-            key = (item.kind, item.meta.get("canvas_id"))
-        if not key[1]:
+        key = _canvas_key(item)
+        if key is None:
             continue
         side = item.meta.get("settings_path")
         payload = (change.local[item.path], change.local.get(side))
@@ -419,12 +490,24 @@ def reconcile(sync, *, refresh: bool = False, accept: list[str] = (),
             _commit(chosen)
             _record(sync, index, fresh, chosen, changes)
         if updating:
-            approved = [c for c in conflicts if c.state == BOTH and c.path in overwrite
-                        and previous.get(c.path) == _versions(c) and _can_send_local(sync, index, c, target)]
-            if len(approved) != len(conflicts):
-                print("Canvas was not updated. Resolve the remaining differences first.")
+            pending = [c for c in changes if c.state in {LOCAL_ONLY, BOTH, UNKNOWN} and _in_update_scope(sync, c, target)
+                       and _locally_changed_payload(sync, index, c)]
+            requested = {str(Path(path)) for path in overwrite}
+            blocking = _target_conflicts(sync, changes, conflicts, pending, target, requested)
+            approved = []
+            for c in blocking:
+                if c.path not in requested:
+                    print(f"  Needs a decision before this update: {c.path}")
+                elif previous.get(c.path) != _versions(c):
+                    print(f"  {c.path}: the reviewed versions changed or had not been compared yet")
+                elif reason := _overwrite_blocker(sync, fresh, c, target):
+                    print(f"  Cannot send the local copy of {c.path}: {reason}.")
+                else:
+                    approved.append(c)
+            if len(approved) != len(blocking):
+                print("Canvas was not updated. Resolve those differences first.")
                 return False
-            _check_linked_items(sync, index, approved + [c for c in changes if c.state == LOCAL_ONLY], target)
+            _check_linked_items(approved + [c for c in pending if c.state == LOCAL_ONLY])
             if reviewed is not None:
                 for c in approved:
                     reviewed[c.path] = {"canvas_hash": c.new.meta.get("canvas_hash"),

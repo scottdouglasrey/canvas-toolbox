@@ -16,19 +16,22 @@ plugin, and whenever the user asks what changed.
 2. Pull Canvas-only changes with `--reconcile --refresh-local`. This records
    the imported mirror files in a separate local commit named
    `Changes made in Canvas, pulled <date>`. Check that the commit succeeded.
-3. For each conflict, show the two versions from `.canvas/reconciliation.html`
-   side by side. Ask the user which version to keep for that item. To take
+3. For each item marked **Changed in both** or **Needs review**, show the two
+   versions from `.canvas/reconciliation.html` side by side. Ask the user which
+   version to keep for that item, including when a baseline is missing. To take
    Canvas's copy, run `--reconcile --refresh-local --accept-canvas <exact-local-path>`.
    To send the local version of a writable item, include that file in the preview
-   and use `--update --overwrite <exact-local-path>` after confirmation. Build
-   any Markdown draft into its Canvas-ready HTML before previewing it. Leave
-   unresolved items for the user to decide.
+   and use `--update <exact-local-path> --overwrite <exact-local-path>` after
+   confirmation. Build any Markdown draft into its Canvas-ready HTML before
+   previewing it. If the toolbox says a local file cannot be sent safely, explain
+   the reason and keep the conflict open for the user.
 
 Both `--update` and its older spelling `--push` run reconciliation automatically
-before sending course content. They refresh Canvas-only changes and stop if a
-conflict still needs a decision. Every Canvas write still needs a preview and
-confirmation. A Canvas 401 goes through [token renewal](../token-renewal/SKILL.md).
-Report other read failures before continuing.
+before sending course content. A targeted update reports the whole comparison
+and waits on conflicts in the items it will send or in linked copies of those
+items. An update with no target waits on every conflict. Every Canvas write still
+needs a preview and confirmation. A Canvas 401 goes through
+[token renewal](../token-renewal/SKILL.md). Report other read failures before continuing.
 
 The comparison covers the files the course mirror writes, including the module
 structure, authoring Markdown and available New Quiz sidecars. Changes to files,
