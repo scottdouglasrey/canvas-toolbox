@@ -14,6 +14,8 @@ Canvas with the approved changes through the Canvas REST API.
 
 In the admin fork, use the [pilot changes skill](../pilot-changes/SKILL.md)
 for course content in a project at the pilot stage.
+Use the [multi-course changes skill](../multi-course-changes/SKILL.md) when the
+same content edit is requested in several named course folders.
 
 ## Core principle: the course folder is the source of truth
 

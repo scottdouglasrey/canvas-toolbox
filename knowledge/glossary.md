@@ -48,6 +48,11 @@ toolbox revision used for the pilot.
 A completed project under `_Archive/` with its summary, course histories,
 and the recorded location of the Master export and course backups.
 
+**Multi-course change**
+One reviewed content edit applied to specified Canvas courses. The preview
+lists the exact change and every target, and the local result log records
+which courses were done, not done, or unsure.
+
 ### People
 
 **User**:

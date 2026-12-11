@@ -261,6 +261,10 @@ ID and follow the existing course check.
   confirm saving the Master export and course bundles in university-approved
   storage before cleanup. Get explicit approval for every local archive
   deletion. [Project archive skill](skills/project-archive/SKILL.md)
+- For the same content edit across courses, show the exact change and each
+  course before getting approval. The batch checks the native course scope,
+  caps the number of courses, refuses Blueprint child writes, and verifies
+  results before another attempt. [Multi-course changes skill](skills/multi-course-changes/SKILL.md)
 - Check the scope of the mirror before editing. New Quizzes can have read-only
   stimulus and item-bank items. Files and images need separate handling. External
   tool settings, account outcomes, and some course settings have partial or no

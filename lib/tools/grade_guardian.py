@@ -1112,6 +1112,7 @@ CANVAS_WRITERS = {
     "grader_letter_comments.py": _U, "grader_post_policy.py": ("--apply",),
     "grader_push_comments.py": _U, "grader_quiz_clear_pending.py": ("--apply",),
     "grader_quiz_mirror.py": ("--create", "--rebuild"), "grader_standing.py": _U,
+    "multi_course_change.py": ("--apply",),
     "grading_scheme_setup.py": ("--apply",), "module_settings_sync.py": ("--apply",),
     "new_quiz_crud_probe.py": ("--apply",), "peer_review_assign.py": ("--apply",),
     "peer_review_schedule.py": ("--apply",), "peer_review_setup.py": ("--apply",),

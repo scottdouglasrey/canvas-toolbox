@@ -29,6 +29,8 @@ skills:
   path: skills/pilot-meeting
 - id: project-archive
   path: skills/project-archive
+- id: multi-course-changes
+  path: skills/multi-course-changes
 - id: improve
   path: skills/improve
 - id: scheduled-peer-review
@@ -41,6 +43,11 @@ tools:
   approval: always
 - id: canvas-sync
   command: lib/tools/canvas_sync.py
+  effect: canvas_content_write
+  data_class: course_content
+  approval: always
+- id: multi-course-change
+  command: lib/tools/multi_course_change.py
   effect: canvas_content_write
   data_class: course_content
   approval: always

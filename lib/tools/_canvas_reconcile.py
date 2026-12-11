@@ -269,6 +269,11 @@ def _commit(chosen: list[Change]) -> None:
             claimed.add(name)
             if change.local[name] != contents:
                 changes[name] = (change.local[name], contents)
+    _commit_files(changes, f"Changes made in Canvas, pulled {date.today().isoformat()}")
+
+
+def _commit_files(changes: dict[str, tuple[bytes | None, bytes | None]], summary: str) -> None:
+    """Record exact course files in their own commit, preserving other staged work."""
     if not changes:
         return
     names = sorted(changes)
@@ -292,7 +297,6 @@ def _commit(chosen: list[Change]) -> None:
             written.append(name)
         _git("add", "-A", "-f", "--", *names)
         if _git("diff", "--cached", "--name-only", "-z", "--", *names):
-            summary = f"Changes made in Canvas, pulled {date.today().isoformat()}"
             _git("commit", "--only", "-m", summary, "--", *names)
             print(f"Recorded a separate local commit. {summary}")
     except (OSError, ValueError):

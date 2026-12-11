@@ -203,6 +203,25 @@ def _put(endpoint: str, payload: dict) -> dict:
     return {"success": True, "status_code": resp.status_code, "id": body.get("id"), "url": body.get("url")}
 
 
+def _reviewed_body_path(course_id: str, resource: str, identifier: str) -> str:
+    # A bare number can be another Canvas page's slug. Address the page by ID.
+    pointer = f"page_id:{identifier}" if resource == "pages" else identifier
+    return f"/courses/{course_id}/{resource}/{pointer}"
+
+
+def _put_reviewed_body(base_url: str, headers: dict, course_id: str, resource: str,
+                       identifier: str, body: str) -> int:
+    """Send one reviewed body change. The caller checks Canvas after any lost reply."""
+    param, field = {"pages": ("wiki_page", "body"), "assignments": ("assignment", "description"),
+                    "discussion_topics": (None, "message")}[resource]
+    payload = {field: body}
+    if param is not None:
+        payload = {param: payload}
+    response = requests.put(f"{base_url}/api/v1{_reviewed_body_path(course_id, resource, identifier)}",
+                            headers=headers, json=payload, timeout=20, allow_redirects=False)
+    return response.status_code
+
+
 def _post(endpoint: str, payload: dict) -> dict:
     url = f"{CANVAS_BASE_URL}/api/v1{endpoint}"
     try:
@@ -915,6 +934,10 @@ def _pull_assignment(course_id: str, assignment_id: int) -> Optional[dict]:
     data = _get(f"/courses/{course_id}/assignments/{assignment_id}")
     if isinstance(data, list):
         return None
+    return _assignment_record(data)
+
+
+def _assignment_record(data: dict) -> dict:
     return {
         "canvas_id": data.get("id"),
         "name": data.get("name"),
@@ -935,6 +958,10 @@ def _pull_discussion(course_id: str, topic_id: int) -> Optional[dict]:
     data = _get(f"/courses/{course_id}/discussion_topics/{topic_id}")
     if isinstance(data, list):
         return None
+    return _discussion_record(data)
+
+
+def _discussion_record(data: dict) -> dict:
     return {
         "canvas_id": data.get("id"),
         "title": data.get("title"),
