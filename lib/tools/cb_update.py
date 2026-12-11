@@ -754,6 +754,8 @@ def main() -> int:
                          "token still works (the only network call cb_update makes).")
     ap.add_argument("--pilot-fix", metavar="REASON", help="specific toolbox fix approved for this pilot course")
     ap.add_argument("--pilot-revision", metavar="COMMIT", help="exact local toolbox revision approved for the fix")
+    ap.add_argument("--optional-skills", metavar="SELECTION",
+                    help="flat install: all, none, or selected optional skills separated by commas")
     args = ap.parse_args()
 
     course_root, is_subdir = detect_course_context()
@@ -786,11 +788,15 @@ def main() -> int:
             argv.extend(("--pilot-fix", args.pilot_fix))
         if args.pilot_revision:
             argv.extend(("--pilot-revision", args.pilot_revision))
+        if args.optional_skills is not None:
+            argv.extend(("--optional-skills", args.optional_skills))
         old_argv, sys.argv = sys.argv, [sys.argv[0], *argv]
         try:
             return _cb_flatten.main()
         finally:
             sys.argv = old_argv
+    if args.optional_skills is not None:
+        ap.error("This skill setting requires a flat course install.")
     if args.apply and course_root.parent.parent.name == "Projects":
         try:
             from _project_layout import project_status

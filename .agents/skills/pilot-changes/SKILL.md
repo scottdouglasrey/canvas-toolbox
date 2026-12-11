@@ -5,7 +5,7 @@ description: Plan one pilot course-content edit, update the Master and semester 
 
 # Pilot course changes
 
-Use the [course lifecycle](../../knowledge/course_lifecycle.md). Verify the pilot stage in the project README.
+Use the [course lifecycle](../../../knowledge/course_lifecycle.md). Verify the pilot stage in the project README.
 If there is no project record, ask the instructor. Get the Master and pilot
 semester Blueprint IDs from the README. Use their own
 course folders and mirrors. Each retains its own Canvas item IDs and conflict

@@ -46,7 +46,7 @@ confirmed setup.
 
 ## Add a semester Blueprint or section to an existing project
 
-Follow the [course lifecycle](../../knowledge/course_lifecycle.md). Run
+Follow the [course lifecycle](../../../knowledge/course_lifecycle.md). Run
 `uv run python lib/tools/project_setup.py add-course "<project-folder>" --course <id>:blueprint --from-course <source-id>`.
 For a section use `--course <id>:section`. If a legacy source has no recorded
 modality and its name is unclear, confirm it and use `--source-modality online`

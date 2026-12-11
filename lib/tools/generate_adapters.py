@@ -14,9 +14,9 @@ WHY THIS EXISTS (v2, #317 Phase 5)
 WHAT IT DOES NOT DO
 
   It does not invent content. Every file under a generated skill directory is a
-  byte-for-byte copy of the canonical file, except `SKILL.md`, which gets one
-  trailing provenance comment appended (harmless to a renderer, informative to a
-  human who opens the generated copy directly and wonders where to make an edit).
+  byte-for-byte copy of the canonical file, except `SKILL.md`. Its links
+  outside the skills tree account for the adapter's extra directory level,
+  and a trailing provenance comment points to the canonical file.
   A course-facing template a skill ships (e.g. `IMPROVEMENTS.template.md`) is
   copied unmarked — a marker on a file a course COPIES to create its own content
   would leak into that content.
@@ -36,6 +36,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -43,6 +44,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SOURCE = REPO_ROOT / "skills"
 TARGETS = (REPO_ROOT / ".agents" / "skills", REPO_ROOT / ".claude" / "skills")
 GENERATOR = "lib/tools/generate_adapters.py"
+RELATIVE_LINK = re.compile(rb"\]\(((?:\.\./)+)")
 
 
 def _marker(skill_id: str) -> str:
@@ -65,6 +67,11 @@ def desired_files(source: Path) -> dict[str, bytes]:
             rel = f"{skill_id}/{path.relative_to(skill_dir).as_posix()}"
             content = path.read_bytes()
             if path.name == "SKILL.md":
+                depth = len(path.relative_to(source).parent.parts)
+                content = RELATIVE_LINK.sub(
+                    lambda match, depth=depth: b"](../" + match[1] if len(match[1]) // 3 > depth else match[0],
+                    content,
+                )
                 content += _marker(skill_id).encode("utf-8")
             out[rel] = content
     return out

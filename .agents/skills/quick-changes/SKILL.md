@@ -11,7 +11,7 @@ folder and get the request, who requested it, and the reason. Use the
 requester's course role if a name is unnecessary. Keep student names out of
 the work and the change log.
 
-Read the [course lifecycle](../../knowledge/course_lifecycle.md). Ask whether the Blueprint model applies and
+Read the [course lifecycle](../../../knowledge/course_lifecycle.md). Ask whether the Blueprint model applies and
 confirm modality from the Canvas name. Use the project README for the
 Master and semester Blueprint, or ask the instructor for both IDs outside
 a project. For a live change during any semester using this model, plan the

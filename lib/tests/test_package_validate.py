@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -86,6 +87,36 @@ def test_valid_package_passes(tmp_path):
         schema=_schema(pv.PACKAGE_SCHEMA),
     )
     assert issues == []
+
+
+def test_installed_validator_allows_omitted_skill_but_requires_a_selected_one(tmp_path):
+    from cb_flatten import render_gitignore_block
+
+    document = _write_valid_tree(tmp_path)
+    document["skills"].append({"id": "grading", "path": "skills/grading"})
+    clone = tmp_path / ".canvas-toolbox"
+    skill = clone / "skills/grading/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("---\nname: grading\ndescription: Synthetic optional skill.\n---\n")
+    subprocess.run(["git", "init", "-q", str(clone)], check=True)
+    subprocess.run(["git", "-C", str(clone), "add", "--", "skills/grading/SKILL.md"], check=True)
+    ignore = tmp_path / ".gitignore"
+
+    def check(skills):
+        ignore.write_text(render_gitignore_block(skills))
+        return pv.validate_package_document(
+            document,
+            source="manifest.yaml",
+            repo_root=tmp_path,
+            tracked=set(),
+            schema=_schema(pv.PACKAGE_SCHEMA),
+            optional_sources=pv._optional_skill_sources(tmp_path),
+        )
+
+    assert check(["skills/course-build/SKILL.md"]) == []
+    assert _codes(check(["skills/course-build/SKILL.md", "skills/grading/SKILL.md"])) == {"missing-path"}
+    skill.unlink()
+    assert _codes(check(["skills/course-build/SKILL.md"])) == {"missing-skill"}
 
 
 def test_malformed_yaml_fixture_fails_without_echoing_content():

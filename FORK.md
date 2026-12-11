@@ -15,6 +15,17 @@ local source recorded during setup. If the source moves, its new location must
 be set in the hidden tooling copy before updates can resume. Existing course
 folders will be migrated separately.
 
+New flat installs use a [compact course constitution](scaffold/COURSE_AGENTS.md).
+The full toolbox `AGENTS.md` stays in the checkout. The [instruction checklist](docs/course-instruction-checklist.md)
+maps the original course rules to the compact instructions and supporting skills.
+New installs omit the grading, voicing, Title IV, and scheduled peer review
+skills. To select them, use `--optional-skills all`, `--optional-skills none`,
+or a comma-separated list of their skill names with the flat installer
+or updater. An update keeps the previous selection unless a new one is given.
+The Canvas write guard and privacy protections apply in all selections.
+Use the local checkout's installer for the first update of an older course
+that needs to switch to the compact instructions.
+
 The [project setup skill](skills/project-setup/SKILL.md) creates new projects and
 reusable Quick Changes folders in the local course workspace. Setup reads the
 courses' names, codes, terms, Blueprint status, and enrollment from Canvas,
@@ -23,7 +34,13 @@ or pulling content. Use the `section` role for live courses such as pilot
 sections and Blueprint children. Projects record sections by ID, name, and
 term in their READMEs. Quick Changes sets up a reusable folder. Section
 mirrors require an explicit request, and the existing course guard applies to
-Canvas writes. The overview is generated from the status blocks. From inside
+Canvas writes.
+The project status records each course's confirmed modality. Use the
+project setup `add-course` preview to record a later semester Blueprint
+or section without creating a folder unless asked. The first confirmed
+semester Blueprint records the Dev course as its source and changes
+its role to Master. The [course lifecycle](knowledge/course_lifecycle.md)
+defines the Master, semester Blueprint, and section relationships. The overview is generated from the status blocks. From inside
 a course folder, locate its README and change log with `project_status.py --locate`.
 
 The [Quick Changes skill](skills/quick-changes/SKILL.md) checks the requested
@@ -83,7 +100,7 @@ change.
 | `agent-packages/course-design/manifest.yaml`, `agent-packages/registry.yaml`, `agent-packages/CATALOG.md` | Include the admin fork's reconciliation, project, Quick Changes, report, comparison, and pilot workflows in the course design package. |
 | `lib/tools/cb_enter_token.py` | Require owner-only permissions before the editor fallback opens the token file and remind users to set an expiration date. |
 | `lib/tools/cb_init.py` | Add flat installation into a specified course folder using the local checkout. |
-| `lib/tools/cb_flatten.py` | Install from local `main`, keep course settings local, and enforce the pilot toolbox freeze unless the user approves a named fix at a specific revision. |
+| `lib/tools/cb_flatten.py`, `lib/tools/merge_cleanup.py` | Install from local `main`, use the compact constitution, honor the optional skill choice, preserve course guidance during merges, and enforce the pilot toolbox freeze. |
 | `lib/tools/cb_update.py` | Route flat updates through the local-source installer, including approved pilot fixes, and honor the optional Canvas token check setting. |
 | `lib/tools/export_imscc.py` | Use the shared token, verify the cartridge, and record the source course and export for the archive checklist. |
 | `lib/tools/canvas_sync.py` | Reconcile before sending course content, scope targeted conflicts, support reviewed overwrites, and check mirror equality for project milestones. Provide single-attempt reviewed body writes for multi-course changes and distinguish confirmed updates in the log. |

@@ -124,6 +124,7 @@ from merge_cleanup import (
     HARD_FLAG_LINES,
     RELOAD_NOTICE,
     SOFT_WARN_LINES,
+    constitution_source,
     default_course_content,
     split_merged,
 )
@@ -178,6 +179,7 @@ except ImportError:
 CLONE_DIR = ".canvas-toolbox"
 TOOLKIT_CHECKOUT = Path(__file__).resolve().parents[2]
 DISTRIBUTION_MANIFEST = "distribution/manifest.yaml"
+OPTIONAL_SKILLS = frozenset({"grading", "voicing", "title-iv", "scheduled-peer-review"})
 
 #: Paths the flatten never writes. AGENTS.md and .gitignore are HYBRID — the
 #: course owns part of each — so copying them over would destroy course content.
@@ -260,6 +262,42 @@ def parse_gitignore_block(existing: str) -> set[str]:
     inner = existing[existing.index(GI_START) + len(GI_START):existing.index(GI_END)]
     return {ln.strip().lstrip("/") for ln in inner.splitlines()
             if ln.strip().startswith("/")}
+
+
+def _optional_skill(path: str) -> str | None:
+    parts = path.split("/")
+    if parts[0] in {".agents", ".claude"}:
+        parts = parts[1:]
+    if len(parts) >= 3 and parts[0] == "skills" and parts[1] in OPTIONAL_SKILLS:
+        return parts[1]
+    return None
+
+
+def _selected_skills(value: str) -> frozenset[str]:
+    if value == "all":
+        return OPTIONAL_SKILLS
+    if value == "none":
+        return frozenset()
+    names = frozenset(name.strip() for name in value.split(","))
+    if not names <= OPTIONAL_SKILLS:
+        raise argparse.ArgumentTypeError("Use all, none, or comma-separated grading, voicing, title-iv, scheduled-peer-review.")
+    return names
+
+
+def _protected_skill_removal(root: Path, clone: Path, revision: str, paths: list[str]) -> None:
+    """An opt-out removes only pristine copies that belong to the installer."""
+    if not paths:
+        return
+    tracked = manifest(root) if (root / ".git").exists() else set()
+    for name in paths:
+        path = root / name
+        if path.is_symlink() or path.resolve() != path or name in tracked:
+            raise ValueError(f"Preserve the course-owned skill file {name} before changing the optional skills.")
+        if not path.exists():
+            continue
+        old = subprocess.run(["git", "-C", str(clone), "show", f"{revision}:{name}"], capture_output=True)
+        if old.returncode or not path.is_file() or path.read_bytes() != old.stdout:
+            raise ValueError(f"Preserve the edited skill file {name} before changing the optional skills.")
 
 
 def splice_gitignore(existing: str, block: str) -> str:
@@ -803,7 +841,7 @@ def plan_agents_md_merge(course_root: Path, clone: Path) -> str:
                             merge — do NOT overwrite it with a second backup
       merge-needed         course AGENTS.md exists and its toolkit half differs
     """
-    source = clone / "AGENTS.md"
+    source = constitution_source(clone)
     if not source.is_file():
         return "no-clone-agents-md"
     if (course_root / "AGENTS.merge.md").is_file():
@@ -827,7 +865,8 @@ def apply_agents_md_step(course_root: Path, clone: Path, apply: bool) -> str:
         return status
     if not apply:
         return f"would-{status}"
-    source_text = (clone / "AGENTS.md").read_text(encoding="utf-8")
+    source = constitution_source(clone)
+    source_text = source.read_text(encoding="utf-8")
     target = course_root / "AGENTS.md"
     if status == "fresh":
         # No prior course AGENTS.md exists, so there is nothing to MERGE — but
@@ -838,7 +877,8 @@ def apply_agents_md_step(course_root: Path, clone: Path, apply: bool) -> str:
         # the HERMES Course Context stub — content nested installs had always
         # gotten via cb_init.py's step_12. Restored via the ONE shared body
         # (merge_cleanup.default_course_content) both paths now draw from.
-        course_half = default_course_content(flat=True)
+        course_half = (default_course_content(flat=True) if source.name == "AGENTS.md"
+                       else "## Course context\n\nAdd approved course-specific instructions here.")
         target.write_text(
             f"{source_text.rstrip()}\n\n{COURSE_MARKER}\n\n{course_half}\n{COURSE_END}\n",
             encoding="utf-8",
@@ -864,7 +904,7 @@ def verify_agents_md(course_root: Path, clone: Path) -> tuple[bool, str]:
     the same contract `merge_cleanup.py` enforces right after a merge, checked
     here on every update so drift is caught even outside a merge cycle."""
     target = course_root / "AGENTS.md"
-    source = clone / "AGENTS.md"
+    source = constitution_source(clone)
     if not target.is_file():
         return True, "no course AGENTS.md yet — nothing to verify"
     if not source.is_file():
@@ -910,11 +950,18 @@ def verify_token_budget(course_root: Path) -> tuple[bool, str]:
     return True, f"{n} lines — within budget"
 
 
-def verify_skills_present(course_root: Path, clone: Path) -> tuple[bool, str]:
+def verify_skills_present(course_root: Path, clone: Path,
+                          optional_skills: frozenset[str] | None = None) -> tuple[bool, str]:
     skills_dir = clone / "skills"
     if not skills_dir.is_dir():
         return True, "clone ships no canonical skills/ — nothing to verify"
-    expected = sorted(p.name for p in skills_dir.iterdir() if p.is_dir())
+    if optional_skills is None:
+        ignore = course_root / ".gitignore"
+        installed = parse_gitignore_block(ignore.read_text(encoding="utf-8")) if ignore.is_file() else set()
+        optional_skills = (frozenset(skill for path in installed if (skill := _optional_skill(path)))
+                           if installed else OPTIONAL_SKILLS)
+    expected = sorted(p.name for p in skills_dir.iterdir()
+                      if p.is_dir() and (p.name not in OPTIONAL_SKILLS or p.name in optional_skills))
     missing = [s for s in expected
               if not (course_root / ".claude" / "skills" / s / "SKILL.md").is_file()]
     if missing:
@@ -979,14 +1026,14 @@ def verify_no_pending_collisions(course_root: Path) -> tuple[bool, str]:
 
 
 def verification_report(course_root: Path, clone: Path,
-                        to_delete: list[str]) -> list[tuple[bool, str]]:
+                        to_delete: list[str], optional_skills: frozenset[str] | None = None) -> list[tuple[bool, str]]:
     """[(ok, message)] for every check — pure given its inputs; callers do the
     printing. Mirrors merge_cleanup.verify()'s shape deliberately."""
     return [
         verify_agents_md(course_root, clone),
         verify_course_learning(course_root, clone),
         verify_token_budget(course_root),
-        verify_skills_present(course_root, clone),
+        verify_skills_present(course_root, clone, optional_skills),
         verify_guardian_hook(course_root),
         verify_manifest_clean(course_root, to_delete),
         verify_no_pending_collisions(course_root),
@@ -1013,6 +1060,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="git pull the hidden clone first, then re-sync")
     ap.add_argument("--apply", action="store_true", help="write (else dry-run)")
     ap.add_argument("--no-token-check", action="store_true", help="skip the Canvas credential check")
+    ap.add_argument("--optional-skills", type=_selected_skills, metavar="SELECTION",
+                    help="all, none, or a comma-separated list of optional skills (new installs default to none)")
     ap.add_argument("--pilot-fix", metavar="REASON", help="specific toolbox fix approved for this pilot course")
     ap.add_argument("--pilot-revision", metavar="COMMIT", help="exact local toolbox revision approved for the fix")
     ap.add_argument(
@@ -1094,6 +1143,7 @@ def _install(args: argparse.Namespace, root: Path) -> int:
         print("  (dry-run: nothing else can be planned until the clone exists)")
         return 0
 
+    previous_revision = _git(clone, "rev-parse", "HEAD").strip() if args.optional_skills is not None else "HEAD"
     if args.pull:
         print(f"pulling {CLONE_DIR}/ …")
         if args.apply:
@@ -1130,6 +1180,9 @@ def _install(args: argparse.Namespace, root: Path) -> int:
     # The "before" side is what we flattened LAST time, read from the ignore
     # block — not re-derived from the clone, which may have moved underneath us.
     old = parse_gitignore_block(existing)
+    optional_skills = args.optional_skills
+    if optional_skills is None:
+        optional_skills = frozenset(skill for path in old if (skill := _optional_skill(path)))
     try:
         new, packages = resolve_distribution(clone)
     except DistributionError as exc:
@@ -1139,7 +1192,16 @@ def _install(args: argparse.Namespace, root: Path) -> int:
         print(f"  🔴 {exc}", file=sys.stderr)
         return 2
 
+    omitted = OPTIONAL_SKILLS - optional_skills
+    new = {path for path in new if _optional_skill(path) not in omitted}
     to_copy, to_delete = plan_sync(old, new)
+    try:
+        _protected_skill_removal(root, clone, previous_revision,
+                                 [path for path in to_delete if _optional_skill(path) in omitted])
+    except (OSError, ValueError) as exc:
+        print(f"Could not change the optional skills. {exc}", file=sys.stderr)
+        return 2
+    print("optional skills: " + (", ".join(sorted(optional_skills)) or "none"))
     print(f"\npackages: {', '.join(packages) if packages else '(legacy full manifest — no distribution/manifest.yaml in clone)'}")
     print(f"plan: {len(to_copy)} to copy, {len(to_delete)} to remove "
           f"(upstream deletions), {len(HYBRID)} hybrid files skipped "
@@ -1263,7 +1325,7 @@ def _install(args: argparse.Namespace, root: Path) -> int:
         return 2
 
     print("\nverification:")
-    results = verification_report(root, clone, to_delete)
+    results = verification_report(root, clone, to_delete, optional_skills)
     for ok, msg in results:
         print(f"  {'✓' if ok else '✗'} {msg}")
     if not all(ok for ok, _ in results):

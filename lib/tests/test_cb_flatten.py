@@ -220,6 +220,50 @@ def test_flatten_uses_local_main_and_disables_sending_to_source(tmp_path, monkey
     ]
 
 
+def test_compact_course_install_and_optional_skill_selection(tmp_path, capsys):
+    toolkit = _TOOLS_DIR.parents[1]
+    compact = (toolkit / "scaffold/COURSE_AGENTS.md").read_text(encoding="utf-8")
+    skill_roots = ("skills", ".agents/skills", ".claude/skills")
+    source = _toolkit(tmp_path, {
+        "FORK.md": "Admin fork",
+        "AGENTS.md": "Full toolbox constitution\n",
+        "scaffold/COURSE_AGENTS.md": compact,
+        "knowledge/course_lifecycle.md": "Lifecycle\n",
+        "lib/tools/grade_guardian.py": "# Installed hook target\n",
+        **{f"{lane}/{skill}/SKILL.md": f"# {skill}\n" for lane in skill_roots
+           for skill in cf.OPTIONAL_SKILLS | {"course-build", "reconcile-canvas"}},
+    })
+    course = tmp_path / "course"
+    course.mkdir()
+    _git(course, "init", "-q")
+    args = ["--course-root", str(course), "--remote", str(source), "--apply", "--no-token-check"]
+
+    def skills(lane):
+        return {path.parent.name for path in (course / lane).glob("*/SKILL.md")}
+
+    assert cf.main(args) == 0
+    installed = course / "AGENTS.md"
+    installed_size = installed.stat().st_size
+    assert installed_size < 12_000
+    assert split_merged(installed.read_text())[0].rstrip() == compact.rstrip()
+    assert (course / cf.CLONE_DIR / "AGENTS.md").read_text() == "Full toolbox constitution\n"
+    assert (course / "knowledge/course_lifecycle.md").is_file()
+    assert cf.verify_guardian_hook(course)[0]
+    assert all(skills(lane) == {"course-build", "reconcile-canvas"} for lane in skill_roots)
+    assert cf.main([*args, "--optional-skills", "grading,voicing"]) == 0
+    assert cf.main(args) == 0
+    assert all(skills(lane) == {"course-build", "reconcile-canvas", "grading", "voicing"} for lane in skill_roots)
+    assert installed.stat().st_size == installed_size
+    edited = course / ".agents/skills/grading/SKILL.md"
+    edited.write_text("Course-specific edit\n")
+    assert cf.main([*args, "--optional-skills", "none"]) == 2
+    assert "Preserve the edited skill file" in capsys.readouterr().err
+    assert edited.read_text() == "Course-specific edit\n"
+    edited.write_text("# grading\n")
+    assert cf.main([*args, "--optional-skills", "none"]) == 0
+    assert all(skills(lane) == {"course-build", "reconcile-canvas"} for lane in skill_roots)
+
+
 def test_flatten_freezes_a_pilot_and_installs_only_its_approved_revision(tmp_path):
     from _project_layout import read_status, replace_status, write_status
 

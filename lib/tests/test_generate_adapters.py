@@ -42,6 +42,22 @@ def test_resync_writes_new_target_from_scratch(tmp_path):
     assert (target / "audit" / "SKILL.md").is_file()
 
 
+def test_generated_links_resolve_to_repo_knowledge_and_adjacent_skills(tmp_path):
+    _skill(tmp_path, "audit", "[lifecycle](../../knowledge/course_lifecycle.md) [build](../course-build/SKILL.md)")
+    _skill(tmp_path, "course-build", "# Build")
+    knowledge = tmp_path / "knowledge"
+    knowledge.mkdir()
+    (knowledge / "course_lifecycle.md").touch()
+    assert ga.main(["--repo-root", str(tmp_path)]) == 0
+    for runtime in (".agents", ".claude"):
+        folder = tmp_path / runtime / "skills/audit"
+        body = (folder / "SKILL.md").read_text()
+        assert "[lifecycle](../../../knowledge/course_lifecycle.md)" in body
+        assert "[build](../course-build/SKILL.md)" in body
+        assert (folder / "../../../knowledge/course_lifecycle.md").is_file()
+        assert (folder / "../course-build/SKILL.md").is_file()
+
+
 def test_regenerating_is_idempotent(tmp_path):
     _skill(tmp_path, "audit", "---\nname: audit\n---\nbody", {"T.md": "x"})
     desired = ga.desired_files(tmp_path / "skills")

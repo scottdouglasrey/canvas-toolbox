@@ -5,7 +5,7 @@ description: Review and advance an admin-fork development project through planni
 
 # Advance a project
 
-Use the [course lifecycle](../../knowledge/course_lifecycle.md). Work from the Dev or Master folder. Use the [project setup skill](../project-setup/SKILL.md)
+Use the [course lifecycle](../../../knowledge/course_lifecycle.md). Work from the Dev or Master folder. Use the [project setup skill](../project-setup/SKILL.md)
 to find the project README and its course IDs. Run
 `uv run python lib/tools/project_stage.py --to <stage>` to check the next step.
 Show the instructor the checklist and milestone, then wait for their approval.

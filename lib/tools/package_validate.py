@@ -328,6 +328,7 @@ def validate_package_document(
     repo_root: Path,
     tracked: set[str],
     schema: dict[str, Any],
+    optional_sources: dict[str, tuple[Path, set[str]]] | None = None,
 ) -> list[Issue]:
     issues = schema_issues(document, schema, source)
     if not isinstance(document, dict):
@@ -353,18 +354,21 @@ def validate_package_document(
             continue
         value = skill.get("path")
         location = f"$.skills[{index}].path"
+        skill_root, skill_tracked = repo_root, tracked
+        if isinstance(value, str) and value == f"skills/{skill.get('id')}" and optional_sources:
+            skill_root, skill_tracked = optional_sources.get(value, (repo_root, tracked))
         path_issues = _validate_reference(
             value=value,
             location=location,
             source=source,
-            repo_root=repo_root,
-            tracked=tracked,
+            repo_root=skill_root,
+            tracked=skill_tracked,
             expected="tree",
         )
         issues.extend(path_issues)
         if not path_issues and isinstance(skill.get("id"), str):
             issues.extend(
-                _skill_frontmatter_issues(repo_root / value, skill["id"], source, location)
+                _skill_frontmatter_issues(skill_root / value, skill["id"], source, location)
             )
 
     for field in ("prompts", "references", "assets"):
@@ -469,6 +473,24 @@ def validate_distribution_document(
     return sorted_issues(issues)
 
 
+def _optional_skill_sources(root: Path) -> dict[str, tuple[Path, set[str]]]:
+    """Use the local install source for skills deliberately omitted from discovery."""
+    clone = root / ".canvas-toolbox"
+    ignore = root / ".gitignore"
+    if clone.is_symlink() or not (clone / ".git").is_dir() or ignore.is_symlink() or not ignore.is_file():
+        return {}
+    from cb_flatten import OPTIONAL_SKILLS, parse_gitignore_block
+
+    owned = parse_gitignore_block(ignore.read_text(encoding="utf-8"))
+    if "skills/course-build/SKILL.md" not in owned:
+        return {}
+    tracked, errors = tracked_paths(clone)
+    if errors:
+        return {}
+    return {f"skills/{name}": (clone, tracked) for name in OPTIONAL_SKILLS
+            if f"skills/{name}/SKILL.md" not in owned and not (root / "skills" / name).exists()}
+
+
 def validate_repository(repo_root: Path, *, allow_empty: bool = False) -> ValidationResult:
     root = repo_root.resolve()
     issues: list[Issue] = []
@@ -487,6 +509,7 @@ def validate_repository(repo_root: Path, *, allow_empty: bool = False) -> Valida
     package_paths = sorted(root.glob(PACKAGE_GLOB))
     package_documents: list[tuple[Path, Any]] = []
     package_ids: set[str] = set()
+    optional_sources = _optional_skill_sources(root)
     for path in package_paths:
         source = _display(path, root)
         document, load_issues = _load_yaml(path)
@@ -509,6 +532,7 @@ def validate_repository(repo_root: Path, *, allow_empty: bool = False) -> Valida
                     repo_root=root,
                     tracked=tracked,
                     schema=package_schema,
+                    optional_sources=optional_sources,
                 )
             )
 

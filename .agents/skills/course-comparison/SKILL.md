@@ -5,7 +5,7 @@ description: Compare Canvas with its local copy, a Dev or Master course with its
 
 # Compare courses
 
-Follow the [course lifecycle](../../knowledge/course_lifecycle.md). Use one course folder per thread. Work from the Blueprint or the selected Dev
+Follow the [course lifecycle](../../../knowledge/course_lifecycle.md). Use one course folder per thread. Work from the Blueprint or the selected Dev
 or Master folder for the project. Confirm the course IDs the user wants to
 compare before reading their content.
 

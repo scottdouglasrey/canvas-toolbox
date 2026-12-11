@@ -77,6 +77,12 @@ HARD_FLAG_LINES = 1200
 BACKUP_NAME = "AGENTS.merge.md"
 TARGET_NAME = "AGENTS.md"
 DEFAULT_SOURCE = Path(".canvas-toolbox") / "AGENTS.md"
+COURSE_CONSTITUTION = Path("scaffold/COURSE_AGENTS.md")
+
+
+def constitution_source(clone: Path) -> Path:
+    compact = clone / COURSE_CONSTITUTION
+    return compact if compact.is_file() else clone / "AGENTS.md"
 
 # ONE canonical string (flat-layout-and-agents-merge.md Phase 6) — not a per-tool
 # if/else. cb_flatten.py prints this too, after any successful apply that changed
@@ -268,21 +274,14 @@ def historical_lines(clone: Path) -> set[str]:
     effort: on any git failure return empty and fall back to the HEAD-only
     comparison, which errs toward refusing — never toward silently dropping."""
     try:
-        shas = subprocess.run(
-            ["git", "-C", str(clone), "log", "--format=%H", "--", "AGENTS.md"],
-            capture_output=True, text=True, encoding="utf-8", check=True).stdout.split()
+        patches = subprocess.run(
+            ["git", "-C", str(clone), "log", "--format=", "--unified=0", "--no-textconv",
+             "--no-ext-diff", "--", "AGENTS.md", COURSE_CONSTITUTION.as_posix()],
+            capture_output=True, text=True, encoding="utf-8", check=True).stdout
     except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
         return set()
-    seen: set[str] = set()
-    for sha in shas:
-        try:
-            body = subprocess.run(
-                ["git", "-C", str(clone), "show", f"{sha}:AGENTS.md"],
-                capture_output=True, text=True, encoding="utf-8", check=True).stdout
-        except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
-            continue
-        seen.update(ln.strip() for ln in body.splitlines() if ln.strip())
-    return seen
+    return {line[1:].strip() for line in patches.splitlines()
+            if line.startswith(("+", "-")) and not line.startswith(("+++ ", "--- ")) and line[1:].strip()}
 
 
 def course_content_lines(backup: str, source: str,
@@ -364,7 +363,8 @@ def main() -> int:
     root: Path = args.course_root
     target = root / TARGET_NAME
     backup_path = root / BACKUP_NAME
-    source_path = args.source or (root / DEFAULT_SOURCE)
+    clone = root / DEFAULT_SOURCE.parent
+    source_path = args.source or constitution_source(clone)
 
     if not target.is_file():
         print(f"🔴 merge_cleanup: no {TARGET_NAME} at {root}", file=sys.stderr)
@@ -381,7 +381,7 @@ def main() -> int:
     if backup is None:
         print(f"merge_cleanup: no {BACKUP_NAME} — verifying current {TARGET_NAME}.")
 
-    known = historical_lines(source_path.parent)
+    known = historical_lines(source_path.parent if args.source else clone)
     results = verify(merged, source, backup, known)
     for ok, msg in results:
         print(f"  {'✓' if ok else '✗'} {msg}")

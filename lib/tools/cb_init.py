@@ -1085,6 +1085,8 @@ def main() -> int:
     parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
     parser.add_argument("--course-root", type=Path,
                         help="install the local fork into this existing course folder")
+    parser.add_argument("--optional-skills", metavar="SELECTION",
+                        help="flat install: all, none, or selected optional skills separated by commas")
     parser.add_argument(
         "--mode", choices=["maintainer", "adopter"], default=None,
         help=("Default: auto-detected from `git remote get-url origin` "
@@ -1131,11 +1133,16 @@ def main() -> int:
         if not root.is_dir():
             parser.error("Choose an existing course folder for the flat install.")
         options = ["--course-root", str(root), "--no-token-check"]
+        if args.optional_skills is not None:
+            options.extend(("--optional-skills", args.optional_skills))
         if not args.check:
             if not prompt_y_n(f"Install the local toolbox in {root}?", auto_yes=args.yes):
                 return 1
             options.append("--apply")
         return flatten(options)
+
+    if args.optional_skills is not None:
+        parser.error("Use --optional-skills with --course-root for a flat course install.")
 
     cwd = Path.cwd()
     print()
