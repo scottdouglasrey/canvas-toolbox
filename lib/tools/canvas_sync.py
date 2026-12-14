@@ -2134,37 +2134,66 @@ def _push_summary(pushed_course_level: list) -> str:
 
 
 def _design_findings_for(filepath: Path) -> list[dict[str, str]]:
+    return _design_findings_for_html(filepath.read_text(encoding="utf-8"))
+
+
+def _design_findings_for_html(body: str) -> list[dict[str, str]]:
     from course_design_guide import check_html
     guide = Path("course_design/agents.md")
     base = Path("course_design/BYUI-BASE-AGENTS.md")
-    return check_html(filepath.read_text(encoding="utf-8"),
+    return check_html(body,
                       guide.read_text(encoding="utf-8") if guide.is_file() else None,
                       base.read_text(encoding="utf-8") if base.is_file() else None)
 
 
+def _html_body_for_changed_item(path: Path, kind: str) -> str | None:
+    """Read the HTML body Canvas stores in a changed content item."""
+    if kind in {"Page", "homepage", "syllabus"}:
+        return path.read_text(encoding="utf-8")
+    if kind not in {"Assignment", "Discussion", "Quiz"}:
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    field = {"Discussion": "message"}.get(kind, "description")
+    body = data.get(field) if isinstance(data, dict) else None
+    return body if isinstance(body, str) and body.strip() else None
+
+
 def _show_design_preview(index: dict, target: str | None = None, *, stop_on_block: bool = False) -> bool:
-    """Check changed page bodies before an update; return false when any BLOCK remains."""
+    """Check every changed HTML body before an update; false means a BLOCK remains."""
     candidates = []
     homepage = index.get("homepage")
     if homepage and _matches_update_target(homepage["filepath"], "homepage", target):
         path = Path(homepage["filepath"])
         if path.is_file() and _file_hash(path) != homepage.get("hash"):
-            candidates.append(path)
+            candidates.append((f"Homepage ({path})", _html_body_for_changed_item(path, "homepage")))
+    syllabus = index.get("syllabus")
+    if syllabus and _matches_update_target(syllabus["filepath"], "syllabus", target):
+        path = Path(syllabus["filepath"])
+        if path.is_file() and _file_hash(path) != syllabus.get("hash"):
+            candidates.append((f"Syllabus ({path})", _html_body_for_changed_item(path, "syllabus")))
     for name, meta in index.get("files", {}).items():
-        if meta.get("type") != "Page" or not _matches_update_target(name, "Page", target):
+        kind = meta.get("type")
+        if kind not in {"Page", "Assignment", "Discussion", "Quiz"} or not _matches_update_target(name, kind, target):
             continue
         path = Path(name)
         if path.is_file() and _file_hash(path) != meta.get("hash"):
-            candidates.append(path)
+            body = _html_body_for_changed_item(path, kind)
+            if body:
+                candidates.append((f"{kind} ({path})", body))
     blocked = False
     if candidates:
-        print("\nCourse design check for changed pages:")
+        print("\nCourse design check for changed HTML content:")
     from course_design_guide import guide_notice
     if notice := guide_notice(Path.cwd()):
         print(notice)
-    for path in candidates:
-        print(f"  {path}")
-        for finding in _design_findings_for(path):
+    if candidates and Path("course_design/BYUI-BASE-AGENTS.md").is_file():
+        print("INFO: base rules downloaded; no automatic checks.")
+    for label, body in candidates:
+        print(f"  {label}")
+        for finding in _design_findings_for_html(body):
             level = finding["level"]
             if level == "BLOCK":
                 blocked = True

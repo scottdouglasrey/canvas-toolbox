@@ -124,9 +124,9 @@ change.
 | `lib/tests/test_retired_glossary_words.py` | Recognize the prescribed `Canvas Course Repos` folder name in the vocabulary check. |
 | `lib/tests/test_cb_enter_token.py` | Verify that the editor fallback stops when the token file cannot be made owner-only. |
 | `pyproject.toml`, `uv.lock`, `plugin.json` | Record the local release version. |
-| `lib/tools/course_design_guide.py` | Fetch only the Canvas course design guide and shared base rules, track status, check styling, and commit refreshed guide files locally. |
-| `lib/tools/course_design_check.py` | Provide the read-only course-wide design report and block-level exit status. |
-| `lib/tools/canvas_sync.py` | Fetch guides on full refresh/reconcile, include guide changes in reconciliation and commits, run design checks in update previews/read-backs, and limit file downloads to 25 MiB by default. |
+| `lib/tools/course_design_guide.py` | Fetch only the Canvas course design guide and shared base rules, track status, check inherited contrast and guide patterns, parse large-text font sizes, and commit refreshed guide files locally. |
+| `lib/tools/course_design_check.py` | Provide the read-only course-wide design report, block-level exit status, and accurate notice that downloaded base rules have no automatic checks. |
+| `lib/tools/canvas_sync.py` | Fetch guides on full refresh/reconcile, include guide changes in reconciliation and commits, check changed pages, homepage, syllabus and assignment/discussion/quiz descriptions before updates, verify read-backs, and limit file downloads to 25 MiB by default. |
 | `lib/tools/_canvas_reconcile.py` | Compare and commit the two course-design guidance files as Canvas-side changes. |
 | `lib/tools/_project_layout.py` | Record per-course guide status and expose it in `PROJECTS.md`. |
 | `lib/tools/course_compare.py` | Compare course guide presence and content between the Master and Blueprint. |
@@ -134,7 +134,7 @@ change.
 | `lib/tools/project_stage.py` | Run the design report and require review of unresolved BLOCK findings at pilot preparation. |
 | `lib/tools/cb_init.py` | Ignore downloaded `course/_files/` binaries in new course folders. |
 | `lib/tools/cb_update.py` | Add the downloaded-file ignore rule to existing course folders during updates. |
-| `knowledge/course_design_guide.md` | Document the structured guide format, precedence and check levels for course folders. |
+| `knowledge/course_design_guide.md` | Document the structured guide format, multiple heading patterns, large-text thresholds, precedence, and current base-rule check status for course folders. |
 | `distribution/manifest.yaml` | Ship the course design guide knowledge file to course folders. |
 | `scaffold/COURSE_AGENTS.md` | Add course-guide refresh, read-only, design-check and update-preview rules within the size limit. |
 | `skills/reconcile-canvas/SKILL.md` | Explain guide refreshes, Canvas-side changes, missing guides and failed downloads. |
@@ -161,7 +161,7 @@ change.
 | `agent-packages/course-design/manifest.yaml` | Register the read-only design report in the course-design package. |
 | `agent-packages/registry.yaml` | Regenerated package registry including the design report. |
 | `agent-packages/CATALOG.md` | Regenerated package catalog including the design report. |
-| `lib/tests/test_course_design_guide.py` | Test guide fetching, structured parsing, accessibility checks, update blocking, read-back, download limits and guide commits. |
+| `lib/tests/test_course_design_guide.py`, `lib/tests/fixtures/course_design_patterns_example.md` | Test the reported color, inheritance, font-size, palette, heading-pattern, component, base-rule and pre-update coverage cases against patterns copied from a fictional example course guide. |
 | `lib/tests/test_project_guide_status.py` | Test guide status in the project overview. |
 | `lib/tests/test_course_comparison.py` | Test course-specific guide discovery during Master-versus-Blueprint comparisons. |
 | `lib/tests/test_cb_update.py` | Test the downloaded-file ignore rule during updates. |

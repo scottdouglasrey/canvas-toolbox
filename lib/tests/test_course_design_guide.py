@@ -1,5 +1,7 @@
 from pathlib import Path
 import hashlib
+import json
+import re
 import subprocess
 import sys
 
@@ -24,7 +26,7 @@ def test_block_rules_and_accessibility_findings():
 
 def test_contrast_and_guide_palette_warns():
     guide = "| Token | Color |\n| primary | #000000 |"
-    result = check_html('<p style="color: #777777">Low contrast</p>', guide)
+    result = check_html('<p style="color: #777777; background: #ffffff">Low contrast</p>', guide)
     assert any(x["level"] == "BLOCK" and "contrast" in x["message"] for x in result)
     assert any(x["level"] == "WARN" and "outside" in x["message"] for x in result)
 
@@ -34,7 +36,7 @@ def test_structured_guide_data_and_base_link_allowlist():
     palette, components, width, human, headings, reminders = _guide_data(text)
     assert palette == {"#123456"}
     assert components == ["Table"] and width == "900px"
-    assert human == ["side by side"] and headings == {"h2": "color: #123456"}
+    assert human == ["side by side"] and headings == {"h2": ["color: #123456"]}
     assert reminders == ["Never change due dates"]
     assert allowed_base_rules_url("https://content.byui.edu/path/BYUI-BASE-AGENTS.md")
     assert not allowed_base_rules_url("https://example.com/base.md")
@@ -83,14 +85,117 @@ def test_full_refresh_records_guide_in_local_course_commit(tmp_path):
 
 def test_update_preview_blocks_page_before_canvas_write(tmp_path, monkeypatch, capsys):
     page = tmp_path / "page.html"
-    page.write_text('<h2 style="color: #777777">Low contrast</h2>', encoding="utf-8")
+    page.write_text('<p style="color: #777777; background: #ffffff">Low contrast</p>', encoding="utf-8")
     (tmp_path / "course_design").mkdir()
-    (tmp_path / "course_design/agents.md").write_text("| primary | #000000 |", encoding="utf-8")
+    (tmp_path / "course_design/agents.md").write_text("| primary | #777777 |", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(canvas_sync, "_file_hash", lambda path: "new")
     index = {"files": {str(page): {"type": "Page", "hash": "old"}}}
     assert not canvas_sync._show_design_preview(index, stop_on_block=True)
     assert "Canvas was not updated" in capsys.readouterr().out
+
+
+def test_every_real_course_guide_pattern_passes_its_own_guide():
+    guide = (Path(__file__).parent / "fixtures/course_design_patterns_example.md").read_text(encoding="utf-8")
+    patterns = re.findall(r"```html\s*(.*?)```", guide, re.S | re.I)
+    assert len(patterns) == 7
+    for pattern in patterns:
+        html = f'<body style="background-color: #ffffff">{pattern}</body>'
+        findings = check_html(html, guide)
+        assert not [row for row in findings if row["level"] in {"BLOCK", "WARN"}], (pattern, findings)
+
+
+def test_large_text_thresholds_and_css_min_calc_sizes():
+    white = "background: #ffffff; "
+    assert not any(row["level"] == "BLOCK" for row in check_html(
+        f'<h1 style="{white}color: #777777">Title</h1>'
+        f'<h2 style="{white}color: #777777">Title</h2>'
+        f'<h3 style="{white}color: #777777">Title</h3>'
+        f'<h2 style="{white}"><span style="color: #777777">Inherited large text</span></h2>'))
+    for size, weight in (("18pt", "normal"), ("24px", "normal"), ("14pt", "bold"),
+                         ("min(2rem, calc(18pt + .9vw))", "normal"),
+                         ("calc(18pt + .9vw)", "normal")):
+        html = f'<p style="{white}color: #777777; font-size: {size}; font-weight: {weight}">Text</p>'
+        assert not any(row["level"] == "BLOCK" for row in check_html(html)), size
+    ordinary = f'<p style="{white}color: #777777; font-size: 14pt; font-weight: normal">Text</p>'
+    assert any(row["level"] == "BLOCK" for row in check_html(ordinary))
+
+
+def test_background_inheritance_and_unknown_background_severity():
+    inherited = '<div style="background-color: #ffffff"><h3 style="color: #777777">Text</h3></div>'
+    assert not check_html(inherited)
+    unknown = check_html('<p style="color: #777777">Text</p>')
+    assert any(row["level"] == "WARN" and "background is unknown" in row["message"] for row in unknown)
+    assert not any(row["level"] == "BLOCK" for row in unknown)
+
+
+def test_hex_color_does_not_trigger_cannot_evaluate_warning_but_non_hex_does():
+    ordinary_hex = check_html('<p style="color: #123456; background: #ffffff">Text</p>')
+    assert not any("cannot be evaluated" in row["message"] for row in ordinary_hex)
+    for value in ("rgb(1, 2, 3)", "navy", "var(--course-color)"):
+        result = check_html(f'<p style="color: {value}; background: #ffffff">Text</p>')
+        assert any(row["level"] == "WARN" and "not a hex color" in row["message"] for row in result), value
+    background = check_html('<div style="background-color: rgb(1, 2, 3)">Text</div>')
+    assert any(row["level"] == "WARN" and "not a hex color" in row["message"] for row in background)
+
+
+def test_component_check_matches_used_patterns_without_requiring_every_pattern():
+    guide = (Path(__file__).parent / "fixtures/course_design_patterns_example.md").read_text(encoding="utf-8")
+    h2 = re.findall(r"```html\s*(.*?)```", guide, re.S | re.I)[0]
+    accepted = check_html(f'<body style="background: #ffffff">{h2}</body>', guide)
+    assert not any(row["level"] == "WARN" for row in accepted)
+    unmatched = check_html('<a style="color: #123456">Link</a>', guide)
+    assert any(row["level"] == "WARN" and "Styled page elements" in row["message"] for row in unmatched)
+
+
+def test_heading_styles_accept_multiple_patterns_for_one_level():
+    guide = '''<!-- course-design-guide -->
+```yaml
+palette: {primary: "#2f3a4a", secondary: "#7a7a7a", white: "#ffffff"}
+heading_styles:
+  h3:
+    - "color: #2f3a4a"
+    - "color: #7a7a7a"
+```
+'''
+    findings = check_html('<div style="background: #ffffff"><h3 style="color: #2f3a4a">A</h3>'
+                          '<h3 style="color: #7a7a7a">B</h3></div>', guide)
+    assert not any(row["level"] == "WARN" for row in findings)
+
+
+def test_update_preview_checks_every_supported_changed_html_body(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    homepage = tmp_path / "homepage.html"
+    syllabus = tmp_path / "syllabus.html"
+    homepage.write_text("<script>bad()</script>", encoding="utf-8")
+    syllabus.write_text("<script>bad()</script>", encoding="utf-8")
+    files = {}
+    for kind, field in (("Page", None), ("Assignment", "description"),
+                        ("Discussion", "message"), ("Quiz", "description")):
+        path = tmp_path / f"{kind.lower()}.json" if field else tmp_path / "page.html"
+        if field:
+            path.write_text(json.dumps({field: "<script>bad()</script>"}), encoding="utf-8")
+        else:
+            path.write_text("<script>bad()</script>", encoding="utf-8")
+        files[str(path)] = {"type": kind, "hash": "old"}
+    index = {
+        "homepage": {"filepath": str(homepage), "hash": "old"},
+        "syllabus": {"filepath": str(syllabus), "hash": "old"},
+        "files": files,
+    }
+    monkeypatch.setattr(canvas_sync, "_file_hash", lambda path: "new")
+    assert not canvas_sync._show_design_preview(index, stop_on_block=True)
+    output = capsys.readouterr().out
+    assert output.count("BLOCK: Script element") == 6
+    for label in ("Homepage", "Syllabus", "Page", "Assignment", "Discussion", "Quiz"):
+        assert label in output
+
+
+def test_base_rules_report_download_without_claiming_automatic_checks(tmp_path, capsys):
+    (tmp_path / "course_design").mkdir()
+    (tmp_path / "course_design/BYUI-BASE-AGENTS.md").write_text("Shared rules", encoding="utf-8")
+    assert design_check_main(["--course", str(tmp_path)]) == 0
+    assert "base rules downloaded; no automatic checks." in capsys.readouterr().out
 
 
 def test_fetch_guide_uses_only_design_folder_files(tmp_path):

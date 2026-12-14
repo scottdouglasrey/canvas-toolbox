@@ -23,6 +23,8 @@ def main(argv=None) -> int:
         results = check_course(args.course)
     if notice := guide_notice(args.course):
         print(f"INFO: {notice}")
+    if (args.course / "course_design/BYUI-BASE-AGENTS.md").is_file():
+        print("INFO: base rules downloaded; no automatic checks.")
     blocks = 0
     for page, findings in results.items():
         print(page)
@@ -33,7 +35,7 @@ def main(argv=None) -> int:
             blocks += finding["level"] == "BLOCK"
     if not results:
         print("No mirrored page HTML found.")
-    print(f"Design check: {len(results)} page(s), {blocks} BLOCK finding(s).")
+    print(f"Design check: {len(results)} item(s), {blocks} BLOCK finding(s).")
     return 1 if blocks else 0
 
 
