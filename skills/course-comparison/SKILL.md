@@ -17,6 +17,8 @@ compare before reading their content.
   The Master and Blueprint are independent Canvas courses. Run
   `uv run python lib/tools/course_compare.py project --source <id> --blueprint <id>`.
   The report matches by title and type and flags ambiguous titles for review.
+  Compare each course's `course_design/agents.md` and report whether both guides
+  exist and whether the guide and shared base-rule contents still match.
 - For **the Blueprint versus attached course sections**, open the Blueprint
   folder and run
   `uv run python lib/tools/course_compare.py sections --blueprint <id>`.

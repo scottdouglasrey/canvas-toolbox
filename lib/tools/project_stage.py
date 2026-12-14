@@ -120,6 +120,13 @@ def _prepare(project: Path, status: dict, args, folder: Path) -> tuple[dict, str
         cards = _cards(folder)
     if target == "pilot-prep":
         _audit(folder, dev_id, cards, args.audit_reviewed)
+        design_command = [sys.executable, str(Path(__file__).with_name("course_design_check.py")),
+                          "--course", str(folder)]
+        design = subprocess.run(design_command, cwd=folder, env=_environment(),
+                                text=True, capture_output=True)
+        print(design.stdout, end="")
+        if design.returncode and not args.design_reviewed:
+            raise ValueError("Review the design report, resolve BLOCK findings or record deliberate deferrals, then confirm with --design-reviewed.")
         milestone = f"pilot-prep-{updated['last_updated']}"
     if target in {"pilot-prep", "complete"}:
         if target == "complete":
@@ -215,6 +222,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--to", choices=NEXT.values(), required=True)
     parser.add_argument("--audit-reviewed", action="store_true")
+    parser.add_argument("--design-reviewed", action="store_true",
+                        help="confirm design report BLOCK findings were resolved or deliberately deferred")
     parser.add_argument("--pilot-instructor")
     parser.add_argument("--pilot-term")
     parser.add_argument("--pilot-ended", action="store_true")

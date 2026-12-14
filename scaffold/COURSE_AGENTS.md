@@ -64,6 +64,16 @@ Open one course folder per Codex thread. Load the matching skill before acting.
 - For read-only section comparisons, name the course IDs, get the instructor's
   choices and verify the same course code. Keep the report in this scope.
   Follow the course-comparison skill for confirmed Master and Blueprint pairs.
+- Every full refresh and reconciliation fetches only Canvas Files
+  `course_design/agents.md` and linked rules into `course_design/`. Never place
+  it at the course root; it conflicts with `AGENTS.md` on macOS. The guide is
+  read-only. Show proposed edits first and upload only after explicit approval.
+  At work start, report if absent; if fetch fails, say whether checks use an old
+  copy or cannot run.
+- Before updates, check changed pages: BLOCK stops; show WARN in the approval
+  preview. Check Canvas read-back against approved HTML. Run course-wide reports
+  in audits. Accessibility and shared rules take precedence; course settings
+  and content rules are reminders, not styling checks.
 - Edit and review the local files first. Refresh from Canvas before working
   after direct edits. Keep a preserved copy in the Course Master when
   development is complete and the instructor approves the update.

@@ -121,7 +121,9 @@ def _safe_paths(names: set[str]) -> None:
         raise ValueError("Fix the course's local-only path rules before reconciling.")
     for name in names:
         path = Path(name)
-        if (path.is_absolute() or len(path.parts) < 2 or path.parts[0] not in {"course", "course_src"}
+        guide_file = path.as_posix() in {"course_design/agents.md", "course_design/BYUI-BASE-AGENTS.md"}
+        if (path.is_absolute() or len(path.parts) < 2 or
+                (path.parts[0] not in {"course", "course_src"} and not guide_file)
                 or ".." in path.parts or path.suffix not in {".html", ".json", ".md"}
                 or (root / path).resolve() != root / path
                 or protected.search(path.as_posix()) or credentials.search(path.as_posix())):
@@ -348,6 +350,11 @@ def _record(sync, index: dict, fresh: dict, chosen: list[Change], changes: list[
     # Advance module metadata only when every pending structural change was accepted.
     if all(c.state == SAME or c in chosen for c in changes if (c.old or c.new).kind == "module"):
         index["modules"] = fresh["modules"]
+    index["course_design_guide"] = fresh.get("course_design_guide", {"found": False, "status": "not found"})
+    from course_design_guide import record_project_guide
+    guide_status = dict(index["course_design_guide"])
+    guide_status["course_id"] = str(sync.CANVAS_COURSE_ID)
+    record_project_guide(Path.cwd(), guide_status)
     sync._save_index(index)
 
 
@@ -476,6 +483,13 @@ def reconcile(sync, *, refresh: bool = False, accept: list[str] = (),
             raise ValueError("The local mirror is for a different Canvas course or address.")
         print("Comparing the local course with Canvas …")
         fresh, incoming = sync.reconciliation_snapshot()
+        guide_status = fresh.get("course_design_guide", {})
+        if guide_status.get("found") and not guide_status.get("downloaded"):
+            print("Canvas has a course design guide, but it could not be downloaded. Using the older local copy if present; otherwise design checks cannot run.")
+            unavailable = {"course_design/agents.md", "course_design/BYUI-BASE-AGENTS.md"}
+            for mapping in (fresh.get("mirror_hashes", {}), incoming, index.get("mirror_hashes", {})):
+                for name in unavailable:
+                    mapping.pop(name, None)
         changes = _compare(sync, index, fresh, incoming)
         previous = (json.loads(REVIEWED_VERSIONS.read_text(encoding="utf-8"))
                     if REVIEWED_VERSIONS.is_file() else {})

@@ -30,6 +30,14 @@ instructor hasn't decided.
 | Structural audit after updating Canvas (duplicates, floating items, date windows) | `course_quality_check.py` |
 | Rubric quality + coverage | `rubric_quality_audit.py` |
 | Exceptions when Course Sections are updated from the Blueprint (items silently skipped in a Course Section) | `blueprint_exception_report.py` |
+| Course-wide page design report (guide styling, accessibility BLOCKs, and visual review reminders) | `course_design_check.py` |
+
+For a course-wide design report, run `uv run python lib/tools/course_design_check.py`
+from that course folder. Log findings that need work in `IMPROVEMENTS.md` as
+cards using the [improve skill](../improve/SKILL.md). BLOCK findings must be
+resolved before publishing; WARN findings need instructor acknowledgment.
+Without a guide, the report says course-specific checks were skipped and still
+runs the measurable BLOCK checks.
 
 Validate the audit **baseline** before proposing a redesign — check
 `.canvas/audit/<course_id>.json`. Ground pedagogical findings in the knowledge
@@ -100,6 +108,7 @@ What each tool does for the course, how it changes Canvas (from the course folde
 | `content_representation_audit.py` | Lists whose sources the course content draws on, for the instructor to review, without scoring them. | doesn't | no |
 | `course_alignment_audit.py` | Checks that outcomes, rubric criteria and activities line up, and which of the institution's outcomes the course serves. | doesn't | no |
 | `course_audit.py` | Runs the course health checks in one pass and reports what to look at. | doesn't | no |
+| `course_design_check.py` | Checks course page HTML against the course's visual design guide and measurable accessibility rules. | doesn't | no |
 | `course_map_build.py` | Builds a course map and schedule document from the course in Canvas. | doesn't | no |
 | `course_quality_check.py` | Checks the course for duplicate items and dates outside the term after Canvas is updated, and fixes the safe ones. | directly in Canvas | yes |
 | `formative_variety_audit.py` | Shows the balance of formative and summative assignments across the course. | doesn't | no |

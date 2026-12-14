@@ -15,7 +15,10 @@ previews, and notes. A write runs from that course's own local folder.
    HTML files with the exact original fragment and replacement. The original
    must occur once in each eligible item. Use the same item title and type in
    each course. Use the [reconciliation skill](../reconcile-canvas/SKILL.md)
-   first wherever a local mirror or authoring draft needs review.
+   first wherever a local mirror or authoring draft needs review. Check each
+   resulting HTML body against that course folder's own guide and base rules.
+   BLOCK findings make that course ineligible; show WARN and visual-review
+   findings in that course's preview.
 2. Run the preview with the approved course folders, without the apply flag:
 
    ```text
@@ -41,7 +44,8 @@ previews, and notes. A write runs from that course's own local folder.
 4. After explicit approval of the preview, rerun the same command with
    `--apply --confirm <preview-code>`. The tool commits reviewed local
    files, updates one course at a time, reads each result back, and records
-   it in the local log. If course details, the item, or the files changed,
+   it in the local log. Compare every read-back with the approved body and
+   report any difference. If course details, the item, or the files changed,
    preview again before sending.
 5. Report which courses are **done**, **not done**, or **unsure**. After a
    lost reply the tool reads Canvas and stops the batch. Use

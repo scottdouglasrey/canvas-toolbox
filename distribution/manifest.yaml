@@ -71,6 +71,9 @@ entries:
   - path: knowledge/course_operations.md
     kind: file
     install: copy
+  - path: knowledge/course_design_guide.md
+    kind: file
+    install: copy
   - path: schemas
     kind: tree
     install: copy

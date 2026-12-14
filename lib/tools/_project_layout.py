@@ -161,14 +161,17 @@ def refresh_overview(root: Path) -> Path:
     def cell(value) -> str:
         return escape(" ".join(str(value).split())).replace("|", "&#124;").replace("[", "&#91;").replace("]", "&#93;")
 
-    lines = ["# Projects", "", "| Project | Stage | Courses | Last updated |", "| --- | --- | --- | --- |"]
+    lines = ["# Projects", "", "| Project | Stage | Courses | Guide | Last updated |", "| --- | --- | --- | --- | --- |"]
     for folder, status, _ in status_entries(root, include_archive=True):
         label = cell(folder.name)
         href = quote((folder / "README.md").relative_to(root).as_posix())
         courses = "<br>".join(cell(f"{c['name']} ({c['id']}, {c['role']})" +
                                    f" · {c.get('modality', 'modality unconfirmed')}" +
                                    (f" · {c['term']}" if c["term"] else "")) for c in status["courses"])
-        lines.append(f"| [{label}]({href}) | {status['stage']} | {courses} | {status['last_updated']} |")
+        guide_states = {guide.get("status", "not found") if isinstance(guide, dict) else "not found"
+                        for guide in (c.get("guide") for c in status["courses"])}
+        guide = "out of date" if "out of date" in guide_states else ("found" if "found" in guide_states else "not found")
+        lines.append(f"| [{label}]({href}) | {status['stage']} | {courses} | {guide} | {status['last_updated']} |")
     output = root / "PROJECTS.md"
     with TemporaryDirectory(dir=root) as staging:
         temporary = Path(staging) / output.name

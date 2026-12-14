@@ -23,6 +23,16 @@ The course folder is authoritative; **Canvas is the target.** Refresh from Canva
 mirror it, edit locally, update Canvas to apply. Canvas has no version history — the local
 files + git are your history.
 
+Full refreshes and reconciliation fetch only the course's Canvas Files guide at
+`course_design/agents.md` and the linked shared base rules into `course_design/`.
+The path is intentional: never copy this file to the course root, where it would
+collide with the toolbox `AGENTS.md` on macOS. The local copy is read-only. Report
+an absent guide at the start of work; on a failed fetch, say if an old local copy
+will be used or if checks cannot run. See the reconciliation skill for comparisons.
+If the instructor deliberately changes the guide, show the complete proposed
+diff and Canvas destination first, then wait for explicit approval for that upload.
+Use the sanctioned Canvas Files upload path only after that approval.
+
 **This holds only if changes are made through the toolbox.** Faculty who also edit
 in Canvas by hand break the chain. The rule for the instructor, in plain language:
 
@@ -195,6 +205,11 @@ defends against it, but naming the target explicitly is on you.
 
 **Always run `course_quality_check.py` after updating Canvas** to catch duplicates, floating
 items, and date-window problems the write may have introduced.
+
+Before each content update, inspect the style check in the preview. BLOCK findings
+stop the update; WARN findings must be visible for the instructor to acknowledge
+with the same approval. Canvas page read-back is checked against the approved HTML
+for changes Canvas made while saving.
 
 ## Canvas API write lessons that bite content sync
 

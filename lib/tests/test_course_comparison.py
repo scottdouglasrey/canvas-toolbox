@@ -219,3 +219,20 @@ def test_comparison_reports_canvas_read_errors_without_exposing_response_bodies(
     result = capsys.readouterr()
     assert "HTTP 401" in result.err and "private response" not in result.err
     assert not result.out
+
+
+def test_project_design_guides_are_read_from_exact_course_design_folder(monkeypatch):
+    class Canvas:
+        headers = {"Authorization": "Bearer test"}
+
+        def list(self, endpoint, what):
+            if endpoint.endswith("/folders"):
+                return [{"id": 9, "full_name": "course files/course_design"}]
+            if endpoint == "/folders/9/files":
+                return [{"id": 31, "filename": "agents.md", "updated_at": "2026-12-11", "url": "signed"}]
+            raise AssertionError(endpoint)
+
+    monkeypatch.setattr("requests.get", lambda url, headers, timeout: SimpleNamespace(status_code=200, content=b"Guide"))
+    result = course_compare._canvas_design_guide(Canvas(), "900001")
+    assert result["status"] == "found" and result["file_id"] == 31
+    assert result["content_hash"]

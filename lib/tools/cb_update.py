@@ -300,6 +300,24 @@ def ensure_gitignore(course_root: Path, skills: list[str], apply: bool) -> str:
     return "added"
 
 
+def ensure_course_files_ignore(course_root: Path, apply: bool) -> str:
+    """Keep downloaded course file binaries out of local course history."""
+    path = course_root / ".gitignore"
+    line = "course/_files/"
+    if path.is_symlink():
+        return "blocked-linked-gitignore"
+    existing = path.read_text(encoding="utf-8") if path.is_file() else ""
+    if line in existing.splitlines():
+        return "present"
+    if not apply:
+        return "would-add"
+    with path.open("a", encoding="utf-8") as handle:
+        if existing and not existing.endswith("\n"):
+            handle.write("\n")
+        handle.write(line + "\n")
+    return "added"
+
+
 def refresh_pointer(course_root: Path, apply: bool) -> tuple[str, str]:
     """Refresh the constitution+skills pointer block in the course AGENTS.md (or
     CLAUDE.md). Returns (filename, status ∈ missing/present/refreshed/would-refresh)."""
@@ -862,6 +880,7 @@ def main() -> int:
             print(f"  {status:16} {name}")
     gi_status = ensure_gitignore(course_root, SKILLS, args.apply)
     print(f"  gitignore (toolkit skills + CLAUDE.md shim, by name): {gi_status}")
+    print(f"  downloaded course files in .gitignore: {ensure_course_files_ignore(course_root, args.apply)}")
     if gi_status in ("migrated", "would-migrate"):
         print("  ↳ replaced a blanket `.claude/skills/` ignore, which also hid the "
               "course's OWN skills from git (#271). Course-owned skills are now visible.")

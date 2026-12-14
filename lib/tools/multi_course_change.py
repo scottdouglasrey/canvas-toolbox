@@ -220,6 +220,21 @@ def _mirror_edit(plan: Plan, kind: str, items: list, remote: dict, old: str, new
                 raise Blocked("The authoring draft needs reconciliation before batching this item.")
             plan.files[name] = (source, _markdown(kind, candidate, item).encode())
     plan.before, plan.after = before, after
+    from course_design_guide import check_html
+    guide_path = plan.folder / "course_design/agents.md"
+    base_path = plan.folder / "course_design/BYUI-BASE-AGENTS.md"
+    design = check_html(plan.after,
+                        guide_path.read_text(encoding="utf-8") if guide_path.is_file() else None,
+                        base_path.read_text(encoding="utf-8") if base_path.is_file() else None)
+    blockers = [finding for finding in design if finding["level"] == "BLOCK"]
+    if blockers:
+        raise Blocked(f"Course {plan.id} has BLOCK design findings: " + "; ".join(
+            finding["message"] for finding in blockers))
+    warnings = [finding for finding in design if finding["level"] in {"WARN", "REVIEW BY EYE", "INFO"}]
+    if not guide_path.is_file():
+        plan.warnings.append(f"Course-specific design checks skipped for course {plan.id}: no guide found.")
+    for finding in warnings:
+        plan.warnings.append(f"Design {finding['level']} in course {plan.id}: {finding['message']}")
 
 
 def _plan(canvas, folder: Path, identifier: str, args) -> Plan:
@@ -417,7 +432,16 @@ def _send(canvas, plan: Plan, args, log: dict, row: dict) -> bool:
             _journal(args.log, log, row, NOT_DONE, f"{failure} Read back the original Canvas body.".strip())
             _restore_local(plan)
         else:
-            _journal(args.log, log, row, UNSURE, "Canvas returned a body different from both reviewed versions.")
+            from course_design_guide import check_html
+            guide_path = plan.folder / "course_design/agents.md"
+            base_path = plan.folder / "course_design/BYUI-BASE-AGENTS.md"
+            findings = check_html(actual,
+                guide_path.read_text(encoding="utf-8") if guide_path.is_file() else None,
+                base_path.read_text(encoding="utf-8") if base_path.is_file() else None)
+            detail = "; ".join(x["message"] for x in findings if x["level"] in {"BLOCK", "WARN"})
+            _journal(args.log, log, row, UNSURE,
+                     "Canvas returned a body different from both reviewed versions. " +
+                     ("Read-back design findings: " + detail if detail else ""))
         return False
 
 

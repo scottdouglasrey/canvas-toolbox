@@ -303,6 +303,13 @@ tools:
   approval: none
   summary: "Checks the course's content for accessibility problems against WCAG 2.1 AA."
   skill: audit
+- id: course-design-check
+  command: lib/tools/course_design_check.py
+  effect: read
+  data_class: course_content
+  approval: none
+  summary: "Checks course page HTML against the course's visual design guide and measurable accessibility rules."
+  skill: audit
 - id: content-representation-audit
   command: lib/tools/content_representation_audit.py
   effect: read

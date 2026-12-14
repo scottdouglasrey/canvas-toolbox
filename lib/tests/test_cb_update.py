@@ -52,6 +52,7 @@ from cb_update import (  # noqa: E402
     plan_skill_symlinks,
     install_skill_symlinks,
     ensure_gitignore,
+    ensure_course_files_ignore,
     print_zone2_coverage,
     print_lms_mode,
     print_ignore_coverage,
@@ -158,6 +159,14 @@ def test_ensure_gitignore_ignores_toolkit_skills_by_name_not_the_directory(tmp_p
     assert ".claude/skills/" not in lines                   # never the whole directory
     assert not any(ln.startswith(".claude/skills/") and ln.endswith("/") for ln in lines)
     assert ensure_gitignore(tmp_path, ["grading", "audit"], apply=True) == "present"
+
+
+def test_course_file_ignore_is_added_on_updates(tmp_path):
+    (tmp_path / ".gitignore").write_text("course/\n", encoding="utf-8")
+    assert ensure_course_files_ignore(tmp_path, apply=False) == "would-add"
+    assert ensure_course_files_ignore(tmp_path, apply=True) == "added"
+    assert "course/_files/" in _gi_lines(tmp_path)
+    assert ensure_course_files_ignore(tmp_path, apply=True) == "present"
 
 
 def test_ensure_gitignore_migrates_the_legacy_blanket_line(tmp_path):

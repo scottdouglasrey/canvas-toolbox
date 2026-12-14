@@ -25,7 +25,7 @@ passed, route that item to the Master only.
    user which Blueprint the change belongs in, or discuss the Master if
    appropriate. Wait for the user to choose a different course. This skill
    covers course content. Use the accommodations skill for a one-student
-   intervention.
+   intervention. At the start of work, report if Canvas has no design guide.
 2. Follow [reconciliation](../reconcile-canvas/SKILL.md). Refresh Canvas-only
    changes into their own local commit and resolve conflicts on the requested
    items with the user. For an unmirrored section, ask before making the first
@@ -36,7 +36,9 @@ passed, route that item to the Master only.
 3. Make the approved local edits and build any Markdown into Canvas-ready
    content. Compare with Canvas and repeat the item check before sending. Show the user the
    affected items and the before and after content or settings. State where
-   the change will land and surface any due date warning or mirror limit.
+   the change will land and surface any due date warning or mirror limit. Include
+   design-check results: BLOCK findings stop the update, and WARN findings are
+   acknowledged with the same approval. Check Canvas read-back against approved HTML.
    Wait for an explicit yes to that preview. If either version changes,
    recheck and preview again.
 4. Commit only the reviewed local course files. Use the exact item target

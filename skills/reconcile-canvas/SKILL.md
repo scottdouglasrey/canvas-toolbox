@@ -9,6 +9,14 @@ Work from the course folder for one Canvas course. Run the comparison before
 editing local course content, after changes in Canvas or the ChatGPT Canvas
 plugin, and whenever the user asks what changed.
 
+Each full refresh and reconciliation also fetches only `course_design/agents.md`
+and its linked BYU-Idaho base rules into `course_design/`. Never put the guide at
+the course root. Report Canvas-side guide changes with the other changes. The
+local guide is read-only; show proposed guide edits and wait for approval before
+uploading each one. If no guide exists, remind the instructor at the start of
+course work. If a download fails, say whether checks use an older copy or cannot
+run. A failed guide download is not treated as a Canvas deletion.
+
 1. Run `uv run python lib/tools/canvas_sync.py --reconcile`. Report the affected
    items in plain words. The comparison uses the last refresh to identify changes
    in Canvas only, changes locally only, changes in both, and unchanged items.

@@ -395,7 +395,8 @@ def _ok_to_send(label: str, kind: str, meta: dict, overwrite: list, used: set,
     return result
 
 
-def _record_canvas_version(kind: str, entry: dict, *, built_markdown: bool = False) -> dict:
+def _record_canvas_version(kind: str, entry: dict, *, built_markdown: bool = False,
+                           approved_text: str | None = None) -> dict:
     """After a send Canvas answered, record what Canvas holds now (read back).
     Returns the versions recorded before, for _share_canvas_version."""
     before = {recorded: entry.get(recorded) for _, recorded in _version_checks(kind, entry)}
@@ -406,8 +407,21 @@ def _record_canvas_version(kind: str, entry: dict, *, built_markdown: bool = Fal
             text = None
         if text is None:
             entry.pop(recorded, None)  # unknown: the next update sends it unchecked
+            if approved_text is not None:
+                print("    Canvas could not verify the page read-back; the saved HTML is unsure.")
         else:
             entry[recorded] = _text_hash(text)
+            if approved_text is not None and text != approved_text:
+                print("    Canvas changed the approved HTML on save. The read-back differs; review the page before another update.")
+                from course_design_guide import check_html
+                guide_path = Path("course_design/agents.md")
+                base_path = Path("course_design/BYUI-BASE-AGENTS.md")
+                findings = check_html(text,
+                    guide_path.read_text(encoding="utf-8") if guide_path.is_file() else None,
+                    base_path.read_text(encoding="utf-8") if base_path.is_file() else None)
+                for finding in findings:
+                    if finding["level"] in {"BLOCK", "WARN"}:
+                        print(f"    Read-back {finding['level']}: {finding['message']}")
             if built_markdown and k == "Page":
                 markdown = _html_to_md(text, title=entry.get("title", ""),
                                        canvas_id=entry.get("canvas_id"), page_url=entry.get("page_url"))
@@ -1051,6 +1065,11 @@ def cmd_init():
             p = Path(m["filepath"])
             if p.exists() and _file_hash(p) != m.get("hash"):
                 _unsaved.append(m["filepath"])
+    for guide_name in ("course_design/agents.md", "course_design/BYUI-BASE-AGENTS.md"):
+        guide_path = Path(guide_name)
+        recorded_guide_hash = index_check.get("mirror_hashes", {}).get(guide_name)
+        if guide_path.is_file() and recorded_guide_hash and _file_hash(guide_path) != recorded_guide_hash:
+            raise ValueError("The local course design guide or shared base rules were edited. They are read-only; keep Canvas as the source and reconcile before refreshing.")
     if _unsaved:
         print(f"WARNING: {len(_unsaved)} local file(s) have unpushed changes that will be overwritten:")
         for fp in _unsaved:
@@ -1071,6 +1090,8 @@ def cmd_init():
     index.pop("reconciliation_needs_refresh", None)
     # Snapshot existing hashes before overwriting — used to detect Canvas-side changes
     prior_hashes = {fp: meta.get("hash") for fp, meta in index.get("files", {}).items()}
+    prior_hashes.update({name: value for name, value in index_check.get("mirror_hashes", {}).items()
+                         if name in {"course_design/agents.md", "course_design/BYUI-BASE-AGENTS.md"}})
     # Include homepage and syllabus in prior snapshot
     if index.get("homepage"):
         prior_hashes[index["homepage"]["filepath"]] = index["homepage"].get("hash")
@@ -1643,6 +1664,30 @@ def cmd_init():
     unindexed_md = _unindexed_markdown(index)
     companions = {entry[key] for entry in index["files"].values()
                   for key in ("markdown_path", "settings_path") if entry.get(key)}
+    from course_design_guide import fetch_canvas_guide
+    guide_status = fetch_canvas_guide(sys.modules[__name__], Path("course_design"))
+    guide_status["course_id"] = str(course_id)
+    removed_guides = []
+    if not guide_status.get("found"):
+        removed_guides = [name for name in ("course_design/agents.md", "course_design/BYUI-BASE-AGENTS.md")
+                          if Path(name).is_file()]
+    elif guide_status.get("downloaded") and not guide_status.get("base_url"):
+        removed_guides = ["course_design/BYUI-BASE-AGENTS.md"] if Path("course_design/BYUI-BASE-AGENTS.md").is_file() else []
+    for name in removed_guides:
+        Path(name).unlink()
+    guide_status["removed_paths"] = removed_guides
+    guide_status["paths"] = [*guide_status.get("paths", []), *removed_guides]
+    if not guide_status.get("downloaded"):
+        guide_status["paths"] = list(dict.fromkeys([*guide_status["paths"], *[name for name in
+            ("course_design/agents.md", "course_design/BYUI-BASE-AGENTS.md") if Path(name).is_file()]]))
+    from course_design_guide import commit_refreshed_guide
+    commit_refreshed_guide(Path.cwd(), list(guide_status.get("paths", [])),
+                           index_check.get("mirror_hashes", {}))
+    index["course_design_guide"] = {k: v for k, v in guide_status.items() if k != "paths"}
+    from course_design_guide import record_project_guide
+    record_project_guide(Path.cwd(), guide_status)
+    guide_paths = set(guide_status.get("paths", []))
+    meta_paths.update(guide_paths)
     index["mirror_hashes"] = {p: _file_hash(Path(p))
                               for p in sorted(tracked_paths | meta_paths | companions) if Path(p).is_file()}
     _save_index(index)
@@ -1657,13 +1702,16 @@ def cmd_init():
         new_hashes[index["homepage"]["filepath"]] = index["homepage"].get("hash")
     if index.get("syllabus"):
         new_hashes[index["syllabus"]["filepath"]] = index["syllabus"].get("hash")
+    for name in ("course_design/agents.md", "course_design/BYUI-BASE-AGENTS.md"):
+        if name in index.get("mirror_hashes", {}):
+            new_hashes[name] = index["mirror_hashes"][name]
 
     changed_from_canvas = [
         fp for fp, h in new_hashes.items()
         if fp in prior_hashes and prior_hashes[fp] != h
     ]
     new_files = [fp for fp in new_hashes if fp not in prior_hashes]
-    log_entries = changed_from_canvas + new_files + deleted + moved_md
+    log_entries = changed_from_canvas + new_files + deleted + moved_md + guide_status.get("removed_paths", [])
 
     if log_entries:
         summary = f"Full pull — {len(changed_from_canvas)} changed, {len(new_files)} new, {len(deleted)} deleted"
@@ -2085,10 +2133,52 @@ def _push_summary(pushed_course_level: list) -> str:
     return "Nothing to update — all files match Canvas."
 
 
+def _design_findings_for(filepath: Path) -> list[dict[str, str]]:
+    from course_design_guide import check_html
+    guide = Path("course_design/agents.md")
+    base = Path("course_design/BYUI-BASE-AGENTS.md")
+    return check_html(filepath.read_text(encoding="utf-8"),
+                      guide.read_text(encoding="utf-8") if guide.is_file() else None,
+                      base.read_text(encoding="utf-8") if base.is_file() else None)
+
+
+def _show_design_preview(index: dict, target: str | None = None, *, stop_on_block: bool = False) -> bool:
+    """Check changed page bodies before an update; return false when any BLOCK remains."""
+    candidates = []
+    homepage = index.get("homepage")
+    if homepage and _matches_update_target(homepage["filepath"], "homepage", target):
+        path = Path(homepage["filepath"])
+        if path.is_file() and _file_hash(path) != homepage.get("hash"):
+            candidates.append(path)
+    for name, meta in index.get("files", {}).items():
+        if meta.get("type") != "Page" or not _matches_update_target(name, "Page", target):
+            continue
+        path = Path(name)
+        if path.is_file() and _file_hash(path) != meta.get("hash"):
+            candidates.append(path)
+    blocked = False
+    if candidates:
+        print("\nCourse design check for changed pages:")
+    from course_design_guide import guide_notice
+    if notice := guide_notice(Path.cwd()):
+        print(notice)
+    for path in candidates:
+        print(f"  {path}")
+        for finding in _design_findings_for(path):
+            level = finding["level"]
+            if level == "BLOCK":
+                blocked = True
+            print(f"    {level}: {finding['message']}")
+    if blocked and stop_on_block:
+        print("Canvas was not updated. Fix the BLOCK findings and preview again.")
+    return not blocked
+
+
 def cmd_status():
     """Show which local files differ from what was last synced to Canvas."""
     index = _load_index()
     files = index.get("files", {})
+    _show_design_preview(index)
 
     if not files:
         print("No tracked files. Run --init first.")
@@ -2650,6 +2740,8 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None,
     if problem:
         print(problem)  # before anything is sent
         return
+    if not _show_design_preview(index, target, stop_on_block=True):
+        return
 
     # Course-level files written this run (homepage / _course.json / syllabus).
     # They live outside index["files"], so the summary below must count them —
@@ -2685,7 +2777,7 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None,
                     pass
                 elif resp.status_code < 400:
                     index["homepage"]["hash"] = current_hash
-                    before = _record_canvas_version("homepage", index["homepage"])
+                    before = _record_canvas_version("homepage", index["homepage"], approved_text=body)
                     _share_canvas_version(index, "Page", index["homepage"], before)
                     pushed_course_level.append("Homepage")
                     course_level_paths.append(str(homepage_path))
@@ -2901,8 +2993,10 @@ def cmd_push(target: Optional[str] = None, overwrite: Optional[list] = None,
                                   _md_to_html(source.read_text(encoding="utf-8")))
                 if built_markdown:
                     index.setdefault("mirror_hashes", {})[str(source)] = _file_hash(source)
+            approved_text = path.read_text(encoding="utf-8") if item_type == "Page" else None
             before = _record_canvas_version(item_type, index["files"][filepath_str],
-                                            built_markdown=built_markdown)
+                                            built_markdown=built_markdown,
+                                            approved_text=approved_text)
             _share_canvas_version(index, item_type, index["files"][filepath_str], before)
             print(f"    OK")
             pushed += 1
@@ -3191,10 +3285,12 @@ def cmd_pull_files(max_file_size: Optional[int] = None,
     then downloads approved files. Updates each entry with metadata + local_path.
 
     Args:
-        max_file_size: skip individual files larger than this (bytes); None = no limit
+        max_file_size: skip individual files larger than this (bytes); defaults to 25 MiB
         max_total_size: abort if total scanned size exceeds this (bytes); None = no limit
     """
     _check_env()
+    if max_file_size is None:
+        max_file_size = 25 * 1024 * 1024
     index = _load_index()
     linked = index.get("linked_files", {})
 
@@ -3219,7 +3315,12 @@ def cmd_pull_files(max_file_size: Optional[int] = None,
             continue
         size = meta.get("size", 0) or 0
         if max_file_size is not None and size > max_file_size:
-            _vprint(f"  [skip-large] file {fid} ({_format_size(size)}) exceeds --max-file-size")
+            index["linked_files"][fid_str].update({
+                "canvas_file_id": fid, "filename": meta.get("filename"),
+                "display_name": meta.get("display_name"), "size": size,
+                "updated_at": meta.get("updated_at"), "skipped_large": True,
+            })
+            print(f"  [skip-large] {meta.get('filename', fid)} ({_format_size(size)}) exceeds the configured {_format_size(max_file_size)} limit; use --max-file-size to include larger files")
             continue
         file_inventory[fid] = meta
         total_size += size
@@ -3231,6 +3332,7 @@ def cmd_pull_files(max_file_size: Optional[int] = None,
             print(f"    file_id={fid} (referenced by {len(srcs)} content file(s))")
 
     if not file_inventory:
+        _save_index(index)
         print("\nNothing to download.")
         return
 
@@ -3462,7 +3564,7 @@ Change log:  .canvas/push_log.md  (appended on every --update and --pull <path>)
     parser.add_argument("--pull-file", metavar="PATTERN",
                         help="Interactive: search Canvas Files, pick, download selected")
     parser.add_argument("--max-file-size", metavar="SIZE",
-                        help="Skip individual files larger than this (e.g. 100mb, 1gb)")
+                        default="25mb", help="Skip individual files larger than this (default: 25mb; e.g. 100mb, 1gb)")
     parser.add_argument("--max-total-size", metavar="SIZE",
                         help="Abort --pull-files if total scanned size exceeds this")
     parser.add_argument("--allow-enrolled", action="store_true",

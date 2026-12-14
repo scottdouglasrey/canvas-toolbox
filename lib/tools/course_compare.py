@@ -6,6 +6,7 @@ import argparse
 from dataclasses import dataclass
 from datetime import datetime
 from html import escape
+import hashlib
 from pathlib import Path
 import re
 import sys
@@ -160,7 +161,42 @@ def _project(folder: Path, source: str, blueprint: str) -> list[str]:
     right = _blueprint(canvas, blueprint)
     left = fetch_course(canvas, source)
     matched, changes = compare(inventory(canvas, source, left), inventory(canvas, blueprint, right))
-    return ["# Course comparison", "", *_report(left, right, matched, changes), "", *COVERAGE]
+    lines = ["# Course comparison", "", *_report(left, right, matched, changes), "", "## Course design guides", ""]
+    guides = [_canvas_design_guide(canvas, identifier) for identifier in (source, blueprint)]
+    for identifier, guide in zip((source, blueprint), guides):
+        lines.append(f"- Course {identifier}: {guide['status']}" +
+                     (f" (Canvas file {guide['file_id']}, updated {guide['updated_at']})."
+                      if guide.get("file_id") else "."))
+    if all(row.get("content_hash") for row in guides):
+        lines.append("- Guide contents " + ("match." if guides[0]["content_hash"] == guides[1]["content_hash"] else "differ."))
+    elif any(row["status"] == "not found" for row in guides):
+        lines.append("- Guide contents could not be compared because a guide is missing.")
+    lines.extend(["", *COVERAGE])
+    return lines
+
+
+def _canvas_design_guide(canvas: _CanvasRead, identifier: str) -> dict:
+    folders = canvas.list(f"/courses/{identifier}/folders", f"course design folder for course {identifier}")
+    folder = next((row for row in folders if row.get("full_name", "").strip("/").casefold()
+                   in {"course files/course_design", "course_design"}), None)
+    if not folder:
+        return {"status": "not found"}
+    files = canvas.list(f"/folders/{folder['id']}/files", f"course design guide for course {identifier}")
+    matches = [row for row in files if row.get("filename", "").casefold() == "agents.md"]
+    if not matches:
+        return {"status": "not found"}
+    if len(matches) != 1 or not matches[0].get("url"):
+        raise ValueError(f"Canvas could not confirm one readable course design guide in course {identifier}.")
+    import requests
+    try:
+        response = requests.get(matches[0]["url"], headers=canvas.headers, timeout=30)
+    except requests.RequestException:
+        raise ValueError(f"Canvas did not return the design guide from course {identifier}.") from None
+    if response.status_code != 200 or len(response.content) > 1_000_000:
+        raise ValueError(f"Canvas could not read the design guide from course {identifier}.")
+    return {"status": "found", "file_id": matches[0].get("id"),
+            "updated_at": matches[0].get("updated_at"),
+            "content_hash": hashlib.sha256(response.content).hexdigest()}
 
 
 def _sections(folder: Path, blueprint: str, requested: list[str]) -> list[str]:

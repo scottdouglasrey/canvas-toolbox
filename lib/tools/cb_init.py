@@ -899,6 +899,7 @@ def step_10_gitignore(*, course_root: Path, is_subdir: bool, mode: str,
     gitignore_content = f""".env
 {nested_line}handoffs/
 course/
+course/_files/
 course_ref/
 course_src/
 .canvas/

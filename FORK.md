@@ -124,3 +124,46 @@ change.
 | `lib/tests/test_retired_glossary_words.py` | Recognize the prescribed `Canvas Course Repos` folder name in the vocabulary check. |
 | `lib/tests/test_cb_enter_token.py` | Verify that the editor fallback stops when the token file cannot be made owner-only. |
 | `pyproject.toml`, `uv.lock`, `plugin.json` | Record the local release version. |
+| `lib/tools/course_design_guide.py` | Fetch only the Canvas course design guide and shared base rules, track status, check styling, and commit refreshed guide files locally. |
+| `lib/tools/course_design_check.py` | Provide the read-only course-wide design report and block-level exit status. |
+| `lib/tools/canvas_sync.py` | Fetch guides on full refresh/reconcile, include guide changes in reconciliation and commits, run design checks in update previews/read-backs, and limit file downloads to 25 MiB by default. |
+| `lib/tools/_canvas_reconcile.py` | Compare and commit the two course-design guidance files as Canvas-side changes. |
+| `lib/tools/_project_layout.py` | Record per-course guide status and expose it in `PROJECTS.md`. |
+| `lib/tools/course_compare.py` | Compare course guide presence and content between the Master and Blueprint. |
+| `lib/tools/multi_course_change.py` | Check each course's edited body against its own guide before updating it and report read-back differences. |
+| `lib/tools/project_stage.py` | Run the design report and require review of unresolved BLOCK findings at pilot preparation. |
+| `lib/tools/cb_init.py` | Ignore downloaded `course/_files/` binaries in new course folders. |
+| `lib/tools/cb_update.py` | Add the downloaded-file ignore rule to existing course folders during updates. |
+| `knowledge/course_design_guide.md` | Document the structured guide format, precedence and check levels for course folders. |
+| `distribution/manifest.yaml` | Ship the course design guide knowledge file to course folders. |
+| `scaffold/COURSE_AGENTS.md` | Add course-guide refresh, read-only, design-check and update-preview rules within the size limit. |
+| `skills/reconcile-canvas/SKILL.md` | Explain guide refreshes, Canvas-side changes, missing guides and failed downloads. |
+| `skills/course-build/SKILL.md` | Explain guide precedence, read-only handling, upload approval, publishing checks and Canvas read-back. |
+| `skills/audit/SKILL.md` | Add the course-wide design report and improvement-card workflow. |
+| `skills/quick-changes/SKILL.md` | Include guide status and design checks in Quick Changes previews and verification. |
+| `skills/multi-course-changes/SKILL.md` | Require separate guide checks and read-back review for each course. |
+| `skills/project-stages/SKILL.md` | Add design-report review to the pilot-preparation exit checklist. |
+| `skills/course-comparison/SKILL.md` | Require guide comparison in Master-versus-Blueprint reports. |
+| `.agents/skills/reconcile-canvas/SKILL.md` | Regenerated runtime adapter for reconciliation guidance. |
+| `.agents/skills/course-build/SKILL.md` | Regenerated runtime adapter for course-build guidance. |
+| `.agents/skills/audit/SKILL.md` | Regenerated runtime adapter for audit guidance. |
+| `.agents/skills/quick-changes/SKILL.md` | Regenerated runtime adapter for Quick Changes guidance. |
+| `.agents/skills/multi-course-changes/SKILL.md` | Regenerated runtime adapter for multi-course guidance. |
+| `.agents/skills/project-stages/SKILL.md` | Regenerated runtime adapter for project-stage guidance. |
+| `.agents/skills/course-comparison/SKILL.md` | Regenerated runtime adapter for course comparison guidance. |
+| `.claude/skills/reconcile-canvas/SKILL.md` | Regenerated runtime adapter for reconciliation guidance. |
+| `.claude/skills/course-build/SKILL.md` | Regenerated runtime adapter for course-build guidance. |
+| `.claude/skills/audit/SKILL.md` | Regenerated runtime adapter for audit guidance. |
+| `.claude/skills/quick-changes/SKILL.md` | Regenerated runtime adapter for Quick Changes guidance. |
+| `.claude/skills/multi-course-changes/SKILL.md` | Regenerated runtime adapter for multi-course guidance. |
+| `.claude/skills/project-stages/SKILL.md` | Regenerated runtime adapter for project-stage guidance. |
+| `.claude/skills/course-comparison/SKILL.md` | Regenerated runtime adapter for course comparison guidance. |
+| `agent-packages/course-design/manifest.yaml` | Register the read-only design report in the course-design package. |
+| `agent-packages/registry.yaml` | Regenerated package registry including the design report. |
+| `agent-packages/CATALOG.md` | Regenerated package catalog including the design report. |
+| `lib/tests/test_course_design_guide.py` | Test guide fetching, structured parsing, accessibility checks, update blocking, read-back, download limits and guide commits. |
+| `lib/tests/test_project_guide_status.py` | Test guide status in the project overview. |
+| `lib/tests/test_course_comparison.py` | Test course-specific guide discovery during Master-versus-Blueprint comparisons. |
+| `lib/tests/test_cb_update.py` | Test the downloaded-file ignore rule during updates. |
+| `pyproject.toml`, `uv.lock`, `plugin.json` | Bump the fork version for this feature release. |
+| `FORK.md` | Record the course design guide support changes in this file's upstream-change inventory. |

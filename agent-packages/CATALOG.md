@@ -11,7 +11,7 @@ Course construction, synchronization, quality audits, instructional-design analy
 - **Entry prompt:** `agent-packages/course-design/AGENT.md`
 - **Data classes:** course_configuration, course_content, course_metadata
 - **Credentials:** CANVAS_API_TOKEN, CANVAS_BASE_URL, CANVAS_COURSE_ID, MASTER_COURSE_ID, BLUEPRINT_COURSE_ID, S1_COURSE_ID, S2_COURSE_ID, S3_COURSE_ID, CANVAS_SANDBOX_ID
-- **Tools (55):** 21 read, 8 local write, 25 Canvas content write, 1 change outside Canvas
+- **Tools (56):** 22 read, 8 local write, 25 Canvas content write, 1 change outside Canvas
 
 - `accessibility_audit.py` (audit): Checks the course's content for accessibility problems against WCAG 2.1 AA.
 - `blueprint_exception_report.py` (audit): Lists each Course Section's Blueprint exceptions.
@@ -19,6 +19,7 @@ Course construction, synchronization, quality audits, instructional-design analy
 - `content_representation_audit.py` (audit): Lists whose sources the course content draws on, for the instructor to review, without scoring them.
 - `course_alignment_audit.py` (audit): Checks that outcomes, rubric criteria and activities line up, and which of the institution's outcomes the course serves.
 - `course_audit.py` (audit): Runs the course health checks in one pass and reports what to look at.
+- `course_design_check.py` (audit): Checks course page HTML against the course's visual design guide and measurable accessibility rules.
 - `course_map_build.py` (audit): Builds a course map and schedule document from the course in Canvas.
 - `course_quality_check.py` (audit): Checks the course for duplicate items and dates outside the term after Canvas is updated, and fixes the safe ones.
 - `formative_variety_audit.py` (audit): Shows the balance of formative and summative assignments across the course.

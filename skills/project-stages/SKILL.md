@@ -14,7 +14,7 @@ Rerun the same command with `--confirm <code from the preview>` after approval.
 | Next stage | Exit checklist |
 |---|---|
 | `development` | The Dev course has its own local mirror and history. |
-| `pilot-prep` | Run the course audit. Log findings using the [improve skill](../improve/SKILL.md). Close verified cards and mark deliberate deferrals `deferred: post-pilot`. Confirm the findings review with `--audit-reviewed`. Reconcile Dev with Canvas and commit the reviewed course files. The tool records a local pilot-preparation tag. |
+| `pilot-prep` | Run the course audit and course-wide design report. Log findings using the [improve skill](../improve/SKILL.md). Close verified cards and mark deliberate deferrals `deferred: post-pilot`. Resolve or deliberately defer design BLOCK findings. Confirm the findings review with `--audit-reviewed` and `--design-reviewed`. Reconcile Dev with Canvas and commit the reviewed course files. The tool records a local pilot-preparation tag. |
 | `pilot` | Record the semester Blueprint and prepare its own mirror using project setup. Install the same toolbox revision in the Master and Blueprint before the freeze. Supply `--pilot-instructor` and `--pilot-term` if the README needs them. The tool verifies the Blueprint in Canvas and records the installed toolbox revision. |
 | `post-pilot` | Confirm the pilot ended and its feedback was classified with `--pilot-ended`. |
 | `complete` | Close the remaining improvement cards, confirm the Master is ready for future semesters with `--master-ready`, reconcile it, and commit the reviewed course files. The tool records a final local tag. |
