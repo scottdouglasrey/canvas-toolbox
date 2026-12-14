@@ -5,6 +5,8 @@ import re
 import subprocess
 import sys
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from course_design_guide import (_guide_data, allowed_base_rules_url, check_html,
@@ -100,9 +102,21 @@ def test_every_real_course_guide_pattern_passes_its_own_guide():
     patterns = re.findall(r"```html\s*(.*?)```", guide, re.S | re.I)
     assert len(patterns) == 7
     for pattern in patterns:
-        html = f'<body style="background-color: #ffffff">{pattern}</body>'
+        html = f'<div style="max-width: 1000px; display: flow-root;">{pattern}</div>'
         findings = check_html(html, guide)
         assert not [row for row in findings if row["level"] in {"BLOCK", "WARN"}], (pattern, findings)
+
+
+def test_real_guide_page_accepts_outer_content_width_and_listed_plain_h2():
+    guide = (Path(__file__).parent / "fixtures/course_design_patterns_example.md").read_text(encoding="utf-8")
+    patterns = re.findall(r"```html\s*(.*?)```", guide, re.S | re.I)
+    html = ('<div style="display: flow-root; max-width:1000px">'
+            '<h2 style="color: #2f3a4a;">Introduction</h2>' + "".join(patterns) + '</div>')
+    assert not [row for row in check_html(html, guide) if row["level"] in {"WARN", "BLOCK"}]
+
+    nested = '<main>' + html + '</main>'
+    assert any(row["level"] == "WARN" and "<div>" in row["message"]
+               for row in check_html(nested, guide))
 
 
 def test_large_text_thresholds_and_css_min_calc_sizes():
@@ -121,10 +135,24 @@ def test_large_text_thresholds_and_css_min_calc_sizes():
     assert any(row["level"] == "BLOCK" for row in check_html(ordinary))
 
 
-def test_background_inheritance_and_unknown_background_severity():
-    inherited = '<div style="background-color: #ffffff"><h3 style="color: #777777">Text</h3></div>'
+def test_background_inherits_from_nearest_ancestor():
+    inherited = ('<div style="background-color: #000000"><div style="background-color: #ffffff">'
+                 '<p style="color: #000000">Text</p></div></div>')
     assert not check_html(inherited)
-    unknown = check_html('<p style="color: #777777">Text</p>')
+
+
+def test_gray_body_text_is_blocked_against_default_canvas_background():
+    findings = check_html('<div><p style="color: #7a7a7a">Text</p></div>')
+    assert findings == [{"level": "BLOCK", "message": "Text contrast is below 4.5:1 (#7a7a7a on #ffffff)."}]
+
+
+@pytest.mark.parametrize("background", [
+    "background-image: url(bg.png); background-color: #ffffff",
+    "background: linear-gradient(#000000, #ffffff)",
+    "background-color: rgb(255, 255, 255)",
+])
+def test_unreadable_ancestor_background_warns(background):
+    unknown = check_html(f'<div style="{background}"><p style="color: #7a7a7a">Text</p></div>')
     assert any(row["level"] == "WARN" and "background is unknown" in row["message"] for row in unknown)
     assert not any(row["level"] == "BLOCK" for row in unknown)
 
@@ -142,7 +170,7 @@ def test_hex_color_does_not_trigger_cannot_evaluate_warning_but_non_hex_does():
 def test_component_check_matches_used_patterns_without_requiring_every_pattern():
     guide = (Path(__file__).parent / "fixtures/course_design_patterns_example.md").read_text(encoding="utf-8")
     h2 = re.findall(r"```html\s*(.*?)```", guide, re.S | re.I)[0]
-    accepted = check_html(f'<body style="background: #ffffff">{h2}</body>', guide)
+    accepted = check_html(f'<div style="max-width: 1000px; display: flow-root;">{h2}</div>', guide)
     assert not any(row["level"] == "WARN" for row in accepted)
     unmatched = check_html('<a style="color: #123456">Link</a>', guide)
     assert any(row["level"] == "WARN" and "Styled page elements" in row["message"] for row in unmatched)

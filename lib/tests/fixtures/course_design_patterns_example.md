@@ -1,5 +1,18 @@
 # Copy-ready patterns from a fictional example course design guide
 
+## 2. Look and feel
+
+### Type and spacing
+- As written to the course (inline styles, most used first):
+  - H2: `background: #2f3a4a; color: #ffffff; text-align: center; padding: 20px 0 25px; margin: 0 0 5px; font-size: min(2rem, calc(1.3rem + 1vw)); line-height: 1.2;`
+  - H2: `color: #2f3a4a;`
+  - H3: `color: #7a7a7a;`
+  - H3: `font-size: min(1.75rem, calc(1.25rem + .5vw)); line-height: 1.2; color: #000000; text-align: center; margin-top: 14px; margin-bottom: 0px; padding-top: 14px; border-top: 1px solid #dddddd;`
+  - H4: `color: #2f3a4a;`
+- Content width: `max-width: 1000px; display: flow-root;` written inline on the wrapper div. The home page is full width.
+
+## Copy-ready patterns
+
 ### H2 heading
 
 ```html

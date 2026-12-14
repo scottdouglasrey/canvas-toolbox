@@ -45,15 +45,18 @@ reminders:
 
 `palette` values can be a hex string or a mapping with a `hex` key. A heading level
 can have one style string or a list of accepted style strings. The checker also
-collects heading examples and all colors from copy-ready HTML code blocks. `components`
+accepts heading styles from the “As written to the course” list and copy-ready HTML
+blocks. It accepts the CSS listed under “Content width” on the outer wrapper div.
+It includes colors from these heading examples and copy-ready HTML blocks. `components`
 names the approved component patterns; include their copy-ready HTML code blocks in
 the guide so the checker can compare each styled element with any pattern. Human
 judgments are reported as **REVIEW BY EYE**, never treated as an automated failure.
 
 The checker recognizes CSS font sizes in `px`, `pt`, `em` and `rem`. For `min()` and
 `calc()` expressions it uses a readable fixed lower bound when one can be determined.
-It uses the nearest ancestor background declared in inline styles when checking
-contrast. If a text or background color cannot be evaluated, it reports a warning.
+It checks contrast against the element's background or the nearest background set
+by an ancestor. If neither sets a background, it uses Canvas white (`#ffffff`).
+If a specified color or background cannot be evaluated, it reports a warning.
 
 Shared base rules are downloaded beside the course guide. Until those rules provide
 a structured block for measurable checks, reports say: “base rules downloaded; no

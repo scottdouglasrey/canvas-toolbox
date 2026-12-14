@@ -10,6 +10,8 @@ from urllib.parse import urlparse
 
 LEVELS = ("BLOCK", "WARN", "REVIEW BY EYE")
 BASE_HOSTS = {"content.byui.edu"}
+_CANVAS_BACKGROUND = "#ffffff"
+_CLEAR_BACKGROUNDS = {"transparent", "none", "initial", "inherit", "unset"}
 _VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
               "meta", "param", "source", "track", "wbr"}
 _HEX_RE = re.compile(r"#(?:[\da-fA-F]{3}|[\da-fA-F]{4}|[\da-fA-F]{6}|[\da-fA-F]{8})(?![\da-fA-F])")
@@ -24,18 +26,27 @@ def _declarations(style: str) -> dict[str, str]:
         name, value = declaration.split(":", 1)
         name, value = name.strip().lower(), re.sub(r"\s+", " ", value.strip().lower())
         if name:
+            result.pop(name, None)  # Keep the last declaration's position for shorthand overrides.
             result[name] = value
     return result
 
 
 def _specified_background(declarations: dict[str, str]) -> tuple[bool, str | None]:
-    key = next((name for name in ("background-color", "background") if name in declarations), None)
-    if key is None:
+    color = image = None
+    for name, value in declarations.items():
+        if name == "background":
+            color = value
+            # The shorthand resets the image and may set a new one.
+            image = value if re.search(r"\b(?:url|[\w-]*gradient|image(?:-set)?|var)\(", value) else None
+        elif name == "background-color":
+            color = value
+        elif name == "background-image":
+            image = value
+    if image and image not in _CLEAR_BACKGROUNDS:
+        return True, None
+    if not color or color in _CLEAR_BACKGROUNDS:
         return False, None
-    value = declarations[key].strip()
-    if value in {"transparent", "none", "initial", "inherit", "unset"}:
-        return False, None
-    match = _HEX_RE.fullmatch(value)
+    match = _HEX_RE.fullmatch(color)
     return True, match.group(0).lower() if match else None
 
 
@@ -108,7 +119,7 @@ class _PageParser(HTMLParser):
         self.findings: list[tuple[str, str]] = []
         self.levels: list[int] = []
         self.stack: list[dict[str, object]] = []
-        self.styled: list[tuple[str, tuple[tuple[str, str], ...]]] = []
+        self.styled: list[tuple[str, tuple[tuple[str, str], ...], bool]] = []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -136,15 +147,16 @@ class _PageParser(HTMLParser):
         declarations = _declarations(style)
         parent = self.stack[-1] if self.stack else {}
         parent_fg = parent.get("fg")
-        parent_bg = parent.get("bg")
+        parent_bg = parent.get("bg", _CANVAS_BACKGROUND)
         fg = declarations.get("color", parent_fg)
         sets_bg, own_bg = _specified_background(declarations)
         bg = own_bg if sets_bg else parent_bg
         if style:
-            self.styled.append((tag, tuple(sorted(declarations.items()))))
+            outer_div = tag == "div" and all(node["tag"] in {"html", "body"} for node in self.stack)
+            self.styled.append((tag, tuple(sorted(declarations.items())), outer_div))
         for name in ("color", "background", "background-color"):
             value = declarations.get(name)
-            if value and value not in {"transparent", "none", "initial", "inherit", "unset"} \
+            if value and value not in _CLEAR_BACKGROUNDS \
                     and not _HEX_RE.fullmatch(value):
                 self.findings.append(("WARN", f"CSS {name} value '{value}' on <{tag}> is not a hex color."))
 
@@ -226,6 +238,27 @@ def _contrast(foreground: str, background: str) -> float | None:
     return (high + .05) / (low + .05)
 
 
+def _content_width_style(guide: str) -> dict[str, str]:
+    match = re.search(r"^[ \t]*[-*+][ \t]+Content width:[ \t]*`([^`\n]+)`", guide, re.I | re.M)
+    return _declarations(match.group(1)) if match else {}
+
+
+def _listed_heading_styles(guide: str):
+    """Yield heading styles from the nested 'As written to the course' list."""
+    list_indent = None
+    for line in guide.expandtabs().splitlines():
+        intro = re.match(r"( *)[-*+] +As written to the course\b", line, re.I)
+        if intro:
+            list_indent = len(intro.group(1))
+        elif list_indent is not None and line.strip():
+            if len(line) - len(line.lstrip()) <= list_indent:
+                list_indent = None
+                continue
+            heading = re.match(r" *[-*+] +(H[1-6]): *`([^`]+)`", line, re.I)
+            if heading:
+                yield heading.group(1).lower(), heading.group(2)
+
+
 def _guide_data(text: str) -> tuple[set[str], list[str], str | None, list[str], dict[str, list[str]], list[str]]:
     """Read structured YAML between markers, otherwise extract legacy guide tables/code."""
     palette: set[str] = set()
@@ -259,7 +292,7 @@ def _guide_data(text: str) -> tuple[set[str], list[str], str | None, list[str], 
             palette.update(x.lower() for x in re.findall(r"#[\da-fA-F]{3,8}\b", row))
         components = re.findall(r"^\*\*([^*]+)\*\*\s*$", text, re.M)
         match = re.search(r"(?:max-width\s*:\s*|content width.{0,30}?)(\d{3,4}px)", text, re.I)
-        width = match.group(1) if match else None
+        width = _content_width_style(text).get("max-width") or (match.group(1) if match else None)
         human = [line.strip(" -*") for line in text.splitlines()
                  if re.search(r"look(?:s)? like|side by side|not reviewed|human judgment", line, re.I)]
         section = re.search(r"^#{1,6}\s+[^\n]*course rules[^\n]*\n(.*?)(?=^#{1,6}\s|\Z)", text, re.I | re.M | re.S)
@@ -268,6 +301,9 @@ def _guide_data(text: str) -> tuple[set[str], list[str], str | None, list[str], 
                          if line.lstrip().startswith(("- ", "* "))]
         for tag, styles in re.findall(r"<(h[1-6])\b[^>]*style=['\"]([^'\"]+)['\"]", text, re.I):
             heading_styles.setdefault(tag.lower(), []).append(styles)
+    for tag, style in _listed_heading_styles(text):
+        heading_styles.setdefault(tag, []).append(style)
+        palette.update(color.lower() for color in _HEX_RE.findall(style))
     for tag, style in _pattern_signatures(text):
         if tag in {f"h{i}" for i in range(1, 7)}:
             serialized = "; ".join(f"{key}: {value}" for key, value in style)
@@ -290,17 +326,24 @@ def check_html(html: str, guide: str | None = None, base_rules: str | None = Non
         outside = sorted(used - palette) if palette else []
         if outside:
             findings.append({"level": "WARN", "message": "Colors outside the guide palette: " + ", ".join(outside)})
-        signatures = set(_pattern_signatures(guide))
-        if signatures:
-            unmatched = [(tag, style) for tag, style in parser.styled
-                         if tag not in {"html", "body"} and (tag, style) not in signatures]
+        heading_signatures = {
+            tag: {tuple(sorted(_declarations(style).items())) for style in styles}
+            for tag, styles in heading_styles.items()
+        }
+        component_signatures = set(_pattern_signatures(guide))
+        if component_signatures:
+            wrapper = _content_width_style(guide)
+            wrapper_style = tuple(sorted(wrapper.items())) if width and wrapper.get("max-width") == width else ()
+            unmatched = [tag for tag, style, outer_div in parser.styled
+                         if tag not in {"html", "body"} and (tag, style) not in component_signatures
+                         and style not in heading_signatures.get(tag, ())
+                         and not (outer_div and wrapper_style and style == wrapper_style)]
             if unmatched:
-                tags = ", ".join(f"<{tag}>" for tag, _ in unmatched)
-                findings.append({"level": "WARN", "message": "Styled page elements do not match a copy-ready guide pattern: " + tags})
+                tags = ", ".join(f"<{tag}>" for tag in unmatched)
+                findings.append({"level": "WARN", "message": "Styled page elements do not match an allowed guide pattern: " + tags})
         if width and width not in html:
             findings.append({"level": "WARN", "message": f"Content width does not match the guide ({width})."})
-        for tag, expected_patterns in heading_styles.items():
-            expected_sets = [tuple(sorted(_declarations(expected).items())) for expected in expected_patterns]
+        for tag, expected_sets in heading_signatures.items():
             for match in re.finditer(fr"<{tag}\b([^>]*)>", html, re.I):
                 style_match = re.search(r"\bstyle=['\"]([^'\"]*)['\"]", match.group(1), re.I)
                 actual = tuple(sorted(_declarations(style_match.group(1)).items())) if style_match else ()

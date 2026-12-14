@@ -124,7 +124,7 @@ change.
 | `lib/tests/test_retired_glossary_words.py` | Recognize the prescribed `Canvas Course Repos` folder name in the vocabulary check. |
 | `lib/tests/test_cb_enter_token.py` | Verify that the editor fallback stops when the token file cannot be made owner-only. |
 | `pyproject.toml`, `uv.lock`, `plugin.json` | Record the local release version. |
-| `lib/tools/course_design_guide.py` | Fetch only the Canvas course design guide and shared base rules, track status, check inherited contrast and guide patterns, parse large-text font sizes, and commit refreshed guide files locally. |
+| `lib/tools/course_design_guide.py` | Fetch and track the guide and shared base rules, commit refreshed copies locally, and check styling. Use Canvas white when no background is declared, and recognize the guide's wrapper and listed heading styles. |
 | `lib/tools/course_design_check.py` | Provide the read-only course-wide design report, block-level exit status, and accurate notice that downloaded base rules have no automatic checks. |
 | `lib/tools/canvas_sync.py` | Fetch guides on full refresh/reconcile, include guide changes in reconciliation and commits, check changed pages, homepage, syllabus and assignment/discussion/quiz descriptions before updates, verify read-backs, and limit file downloads to 25 MiB by default. |
 | `lib/tools/_canvas_reconcile.py` | Compare and commit the two course-design guidance files as Canvas-side changes. |
